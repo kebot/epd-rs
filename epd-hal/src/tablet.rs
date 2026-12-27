@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The real panel. Needs root.
-use crate::{sys, Display, Error, Picture, Rect, Request, Result, Status, H, W};
+use crate::{screen::{self, Found}, sys, wire::EbcUpdate, Display, Error, Picture, Rect, Request, Result, Status, H, W};
 use std::{fs::{self, File, OpenOptions}, os::unix::fs::OpenOptionsExt, path::Path, process::Command, time::{Duration, Instant}};
 
-const STATUS: &str = "/sys/class/sepdc/debug/status";
-const STOP: &str = "/data/local/tmp/panel.stop";
+pub(crate) const STATUS: &str = "/sys/class/sepdc/debug/status";
+pub(crate) const STOP: &str = "/data/local/tmp/panel.stop";
 const LOCK: &str = "/data/local/tmp/panel.lock";
 
 struct Buffer { fb: u32, name: u32, pitch: usize, map: sys::Map }
@@ -50,26 +50,16 @@ impl Tablet {
     }
     /// The buffer the screen shows now, as an index into `buffers`. Android takes turns between three.
     fn on_screen(&mut self) -> Result<usize> {
-        for &plane in &self.planes {
-            let mut p = sys::Plane { plane, ..Default::default() };
-            if sys::call(&self.card, &mut p).is_err() || p.fb == 0 { continue; }
-            let mut g = sys::Fb { id: p.fb, ..Default::default() };
-            if sys::call(&self.card, &mut g).is_err() { continue; }
-            if g.handle == 0 { return Err(Error::Io("the screen's buffer", std::io::ErrorKind::PermissionDenied.into())); }
-            let close = |handle| { let _ = sys::call(&self.card, &mut sys::GemClose { handle, pad: 0 }); };
-            if g.height != H || (g.width != W && g.width != W + 16) || g.bpp != 32 || g.pitch < W * 4 { close(g.handle); continue; }
-            // Buffer ids are reused, so the kernel's own name decides whether this is one we know.
-            let mut n = sys::Flink { handle: g.handle, name: 0 };
-            if let Err(e) = sys::call(&self.card, &mut n) { close(g.handle); return Err(Error::Io("the buffer's name", e)); }
-            if let Some(i) = self.buffers.iter().position(|b| b.fb == p.fb && b.name == n.name) { close(g.handle); return Ok(i); }
-            self.buffers.retain(|b| b.fb != p.fb);
-            // From here the handle stays open on purpose: this kernel hands a closed handle's old buffer to the next export
-            // that gets the same number (found with the C engine). It also logs one harmless warning when a program that
-            // exported a buffer ends (drm_prime_destroy_file_private), so a refused program exports none.
-            let fd = sys::export(&self.card, g.handle).map_err(io("export the buffer"))?;
-            let map = sys::Map::new(fd, g.pitch as usize * g.height as usize).map_err(io("map the buffer"))?;
-            self.buffers.push(Buffer { fb: p.fb, name: n.name, pitch: g.pitch as usize, map });
-            return Ok(self.buffers.len() - 1);
+        let known: Vec<_> = self.buffers.iter().map(|b| (b.fb, b.name)).collect();
+        match screen::find(&self.card, &self.planes, &known, None, true).map_err(io("the screen's buffer"))? {
+            Found::Known(i, _) => return Ok(i),
+            Found::New(n) => {
+                self.buffers.retain(|b| b.fb != n.fb);
+                let map = sys::Map::new(n.fd, n.pitch as usize * n.height as usize).map_err(io("map the buffer"))?;
+                self.buffers.push(Buffer { fb: n.fb, name: n.name, pitch: n.pitch as usize, map });
+                return Ok(self.buffers.len() - 1);
+            }
+            Found::Same | Found::NotNow | Found::Nothing => {}
         }
         Err(Error::WrongDevice(format!("no {W}x{H} picture on the screen (display off?)")))
     }
@@ -82,7 +72,7 @@ impl Display for Tablet {
         if Path::new(STOP).exists() { return Err(Error::Stopped); }
         self.marker += 1;
         // flags stay 0: nothing else was ever seen working on this panel
-        let mut u = sys::EbcUpdate { top: at.y, left: at.x, width: at.w, height: at.h, wave: r.wave as u32, mode: r.mode as u32, marker: self.marker, temp: 0x1000, ..Default::default() };
+        let mut u = EbcUpdate { top: at.y, left: at.x, width: at.w, height: at.h, wave: r.wave as u32, mode: r.mode as u32, marker: self.marker, temp: 0x1000, ..Default::default() };
         sys::call(ebc, &mut u).map_err(io("update"))?;
         Ok(at)
     }

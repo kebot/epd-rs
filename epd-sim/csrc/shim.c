@@ -229,3 +229,6 @@ long sim_counter(const char *k) {   /* the names of pen_stats */
 }
 
 int sim_frames(int wave, int celsius) { return go103_frames(wave, celsius); }
+
+/* The C engine's rule for what may be sent, for tests/driver_parity.rs. */
+int sim_send_clip(unsigned *l, unsigned *t, unsigned *w, unsigned *h, unsigned *wave, unsigned *mode) { return send_clip(l, t, w, h, wave, mode, 2480, 1860); }
