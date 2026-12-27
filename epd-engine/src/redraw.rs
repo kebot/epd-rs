@@ -48,3 +48,35 @@ impl Redraw {
         did
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{host::{BufferId, Event, PenNow}, tiles::Mark};
+    use epd_hal::{Picture, H, W};
+    /// Notes how bright the strokes were in each picture sent.
+    struct Seen { t: f64, px: Vec<u8>, sent: Vec<(Why, u8)> }
+    impl Host for Seen {
+        fn now(&self) -> f64 { self.t }
+        fn pen_event(&mut self) -> Option<Event> { None }
+        fn pen_now(&mut self) -> Option<PenNow> { None }
+        fn on_screen(&mut self) -> Option<BufferId> { Some(1) }
+        fn read(&mut self, _: BufferId, _: Rect, f: &mut dyn FnMut(&Picture)) -> bool { f(&Picture::new(&mut self.px, W as usize * 4)); true }
+        fn edit(&mut self, _: BufferId, _: Rect, f: &mut dyn FnMut(&mut Picture)) -> bool { f(&mut Picture::new(&mut self.px, W as usize * 4)); true }
+        fn send(&mut self, r: Request, why: Why) -> bool { let v = Picture::new(&mut self.px, W as usize * 4).luma(r.at.x + 5, r.at.y + 5); self.sent.push((why, v)); true }
+    }
+    /// The driver believes the greys are drawn: only over white does it draw them.
+    #[test]
+    fn the_strokes_go_out_white_and_then_as_they_are() {
+        let mut h = Seen { t: 5.0, px: [100, 100, 100, 255].repeat((W * H) as usize), sent: vec![] };
+        let (mut tiles, mut redraw) = (Tiles::new(), Redraw::default());
+        tiles.mark(Rect { x: TILE * 3, y: TILE * 3, w: TILE, h: TILE }, Mark::App);
+        let run = tiles.due(1.0, true, true)[0];
+        tiles.sent(&run, 1.0, true, false);
+        let quiet = || Quiet { since_pen: 9.0, since_picture: 9.0, pen_down: false, finger: false, drawn: true };
+        redraw.step(5.0, quiet(), 1000, &mut h, &mut tiles);
+        assert_eq!(h.sent, [(Why::White, 255)]);
+        redraw.step(5.0 + WHITE_S + 0.01, quiet(), 1000, &mut h, &mut tiles);
+        assert_eq!(h.sent, [(Why::White, 255), (Why::Greys, 100)]);
+    }
+}

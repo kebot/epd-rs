@@ -24,7 +24,7 @@ fault() { # name, file, sed expression
 }
 copy "$tmp/base"; check "$tmp/base" "$tmp/base/target" > "$tmp/log" 2>&1 || { cat "$tmp/log"; echo "the engine as it is must pass first" >&2; exit 1; }
 fault greys-not-converted engine.rs 's/black_white(request.at, p))/())/' &
-fault picture-not-put-back host.rs 's/|p| p.put(request.at, &kept)/|_| ()/' &
+fault picture-not-put-back host.rs 's/{ \*px = \*old; back += 1; }/{ back += 1; }/' &
 fault redraw-skips-white redraw.rs 's/|p| tiles.whiten(at, p)/|_| ()/' &
 fault redraw-forgets-greys redraw.rs 's/if t - self.white_at >= WHITE_S/if false/' &
 wait
@@ -79,5 +79,9 @@ fault animation-starves-after-ink refresh.rs 's/(!ink || t - now.pen_up_at >= IN
 fault buffers-go-round engine.rs 's/if host.on_screen() != self.compared { self.compared = None; }//' &
 fault stroke-outlives-its-app engine.rs 's/self.follow.leave(&mut self.tiles); self.penned = false;/self.follow.forget();/' &
 fault clean-leaves-the-wait engine.rs 's/Due::Settle | Due::Clean) {/Due::Settle) {/' &
+wait
+fault newer-picture-painted-over host.rs 's/if px\[3\] == OURS {/if true {/' &
+fault same-shade-not-noticed host.rs 's/untouched \&\& back == kept.ours/untouched/' &
+fault no-second-look engine.rs 's/const ROUND_S: f64 = 0.03;/const ROUND_S: f64 = 1e9;/' &
 wait
 [ ! -s "$tmp/bad" ] && echo "every fault was caught"
