@@ -1,0 +1,11 @@
+about = "A tap opens a light grey menu far from the pen."
+app = "excalidraw"
+
+[[do]]
+dot = { at = [900, 2300] }
+[[do]]
+app_paints = { from = [200, 300], to = [900, 1100], shade = 236 }
+
+[expect]
+complete = true
+no_flash = true

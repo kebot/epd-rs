@@ -1,0 +1,20 @@
+about = "Handwriting in an app with Google's Ink API; the limits sit just above what the tablet measured (33 and 90 ms)."
+app = "ink_api"
+
+[[do]]
+scribble = { from = [250, 500], to = [1600, 500] }
+[[do]]
+wait_ms = 200
+[[do]]
+scribble = { from = [250, 700], to = [1600, 700] }
+[[do]]
+wait_ms = 200
+[[do]]
+dot = { at = [1650, 700] }
+
+[expect]
+complete = true
+no_flash = true
+all_pen_sent = true
+pen_median_under_ms = 40
+pen_p90_under_ms = 95

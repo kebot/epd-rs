@@ -1,0 +1,10 @@
+about = "A shape grows from its first corner: its far edges change away from the pen and must follow it."
+app = "plain"
+tool = "rectangle"
+
+[[do]]
+stroke = { through = [[400, 500], [1300, 1500]], ms = 1200 }
+
+[expect]
+complete = true
+no_flash = true

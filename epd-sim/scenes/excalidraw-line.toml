@@ -1,0 +1,14 @@
+about = "Grey ink sent fast was counted as drawn and never came out (Excalidraw, 2026-12-26)."
+app = "excalidraw"
+
+[[do]]
+stroke = { through = [[400, 700], [1300, 1500]], ms = 700 }
+[[do]]
+wait_ms = 300
+[[do]]
+scribble = { from = [300, 1800], to = [1500, 1800] }
+
+[expect]
+complete = true
+no_flash = true
+all_pen_sent = true

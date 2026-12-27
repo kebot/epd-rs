@@ -1,0 +1,20 @@
+[package]
+name = "epd-sim"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "The Go 10.3's panel and its driver on a computer, driving the real functions of epdbridge.c"
+publish = false
+
+[[bin]]
+name = "epdctl"
+path = "src/main.rs"
+
+[dependencies]
+png = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+[profile.dev]
+opt-level = 2

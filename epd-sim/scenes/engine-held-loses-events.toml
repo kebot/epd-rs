@@ -1,0 +1,13 @@
+about = "A screenshot held the engine during a stroke, the kernel threw pen events away, and a piece of the line stayed missing."
+app = "plain"
+
+[[do]]
+engine_held_ms = 150
+[[do]]
+stroke = { through = [[300, 600], [1500, 900], [400, 1700]], ms = 900 }
+
+[expect]
+complete = true
+no_flash = true
+all_pen_sent = true
+pen_max_under_ms = 280

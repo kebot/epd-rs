@@ -1,0 +1,10 @@
+about = "At 5 degrees an update takes three times as many frames; nothing may be lost for it."
+app = "excalidraw"
+celsius = 5
+
+[[do]]
+scribble = { from = [300, 900], to = [1500, 900] }
+
+[expect]
+complete = true
+no_flash = true

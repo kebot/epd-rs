@@ -1,0 +1,16 @@
+about = "Handwriting in an ordinary Android app (57 and 72 ms on the tablet)."
+app = "plain"
+
+[[do]]
+scribble = { from = [250, 500], to = [1600, 500] }
+[[do]]
+wait_ms = 200
+[[do]]
+scribble = { from = [250, 700], to = [1600, 700] }
+
+[expect]
+complete = true
+no_flash = true
+all_pen_sent = true
+pen_median_under_ms = 65
+pen_p90_under_ms = 85
