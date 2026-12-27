@@ -1,0 +1,40 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# As faults.sh, for the Rust engine (../epd-engine): breaks a copy in one way at a time; its own tests or the simulator's must
+# fail. Four at a time. sh tests/faults-rust.sh
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd); tools=$(dirname "$here"); tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+export EPD_ENGINE_C="$tools/epdbridge/cleanbuild/epdbridge.c" EPD_ENGINE=rust
+copy() { mkdir "$1"; for c in epd-hal epd-engine epd-sim; do mkdir "$1/$c"; (cd "$tools/$c" && tar cf - --exclude ./target .) | tar xf - -C "$1/$c"; done; mkdir -p "$1/epdbridge"; ln -s "$tools/epdbridge/cleanbuild" "$1/epdbridge/cleanbuild"; }
+check() { CARGO_TARGET_DIR="$2" cargo test --no-fail-fast --manifest-path "$1/epd-engine/Cargo.toml" && a=0 || a=1; CARGO_TARGET_DIR="$2" cargo test --no-fail-fast --manifest-path "$1/epd-sim/Cargo.toml" && [ $a = 0 ]; }
+fault() { # name, file, sed expression
+    d="$tmp/$1"; copy "$d"; f="$d/epd-engine/src/$2"
+    sed "$3" "$f" > "$d/x"; if cmp -s "$d/x" "$f"; then echo "STALE  $1: its line is not in $2 any more"; echo x >> "$tmp/bad"; return; fi
+    cat "$d/x" > "$f"; cp -Rp "$tmp/base/target" "$d/target"   # the libraries, built once
+    if check "$d" "$d/target" > "$d/log" 2>&1; then echo "MISSED $1"; echo x >> "$tmp/bad"
+    elif grep -q 'could not compile\|failed to run custom build' "$d/log"; then echo "BROKEN $1: does not compile"; echo x >> "$tmp/bad"
+    else echo "caught $1: $(grep -c '^test .*FAILED' "$d/log") tests"; fi
+    rm -rf "$d/target"
+}
+copy "$tmp/base"; check "$tmp/base" "$tmp/base/target" > "$tmp/log" 2>&1 || { cat "$tmp/log"; echo "the engine as it is must pass first" >&2; exit 1; }
+fault greys-not-converted engine.rs 's/black_white(request.at, p))/())/' &
+fault picture-not-put-back host.rs 's/|p| p.put(request.at, &kept)/|_| ()/' &
+fault redraw-skips-white redraw.rs 's/|p| tiles.whiten(at, p)/|_| ()/' &
+fault redraw-forgets-greys redraw.rs 's/if t - self.white_at >= WHITE_S/if false/' &
+wait
+fault redraw-too-early redraw.rs 's/wait_ms as f64 \/ 1000.0/wait_ms as f64 \/ 10000.0/' &
+fault redraw-in-full-mode redraw.rs 's/Request::quality(\*r)/Request { mode: epd_hal::Mode::Full, ..Request::quality(*r) }/' &
+fault lost-piece-not-sent engine.rs 's/from.or(missed).unwrap_or(at)/from.unwrap_or(at)/' &
+fault long-hold engine.rs 's/go103_flight_ms: 12/go103_flight_ms: 60/' &
+wait
+fault no-look-elsewhere follow.rs 's/tiles.mark_tile(tx, ty, Mark::App);/;/' &
+fault trail-too-short follow.rs 's/const HOT_S: f64 = 0.13/const HOT_S: f64 = 0.02/' &
+fault scroll-not-seen follow.rs 's/H as u64 \/ 5/H as u64 * 5/' &
+fault settle-never engine.rs 's/if self.pen.down || self.front.finger || t/if true || t/' &
+wait
+fault ink-not-stamped engine.rs 's/self.ink.stamp(buffer, at, white, p)/()/' &
+fault tail-not-taken-back ink.rs 's/p.set(k.1, k.2, v.0);//' &
+fault tail-too-long ink.rs 's/lead_px: 18/lead_px: 60/' &
+fault nib-too-thin ink.rs 's/((r \* 4.0 + 0.5) as i32).clamp(4, self.max)/4/' &
+wait
+[ ! -s "$tmp/bad" ] && echo "every fault was caught"

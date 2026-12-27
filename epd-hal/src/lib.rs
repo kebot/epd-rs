@@ -125,6 +125,9 @@ impl<'a> Picture<'a> {
     fn index(&self, x: u32, y: u32) -> usize { assert!(x < W && y < H, "{x},{y} is outside the panel"); y as usize * self.pitch + x as usize * 4 }
     /// Brightness, 0 black to 255 white, weighed as the C engine does.
     pub fn luma(&self, x: u32, y: u32) -> u8 { let i = self.index(x, y); ((self.bytes[i] as u32 + 2 * self.bytes[i + 1] as u32 + self.bytes[i + 2] as u32) / 4) as u8 }
+    /// A piece of one row, 4 bytes a pixel.
+    pub fn row(&self, x: u32, y: u32, w: u32) -> &[u8] { assert!(x + w <= W && y < H); let i = y as usize * self.pitch + x as usize * 4; &self.bytes[i..i + w as usize * 4] }
+    pub fn row_mut(&mut self, x: u32, y: u32, w: u32) -> &mut [u8] { assert!(x + w <= W && y < H); let i = y as usize * self.pitch + x as usize * 4; &mut self.bytes[i..i + w as usize * 4] }
     /// A grey, the fourth byte left alone.
     pub fn set(&mut self, x: u32, y: u32, shade: u8) { let i = self.index(x, y); self.bytes[i..i + 3].fill(shade); }
     /// A box's pixels, to put back later.

@@ -14,7 +14,7 @@ pub enum Pen { Near, Down, Move, Up, Away }
 pub struct Sample { pub t: f64, pub kind: Pen, pub x: i32, pub y: i32 }
 
 /// What the plane shows. The compositor draws anew only what the app changed, so what the engine wrote elsewhere stays.
-struct Buffer { px: Vec<u8>, stale: Vec<Rect> }
+pub(crate) struct Buffer { pub(crate) px: Vec<u8>, stale: Vec<Rect> }
 #[repr(C)]
 pub struct InputEvent { sec: i64, usec: i64, ty: u16, code: u16, value: i32 }
 
@@ -25,9 +25,9 @@ pub struct World {
     /// Our own notes app is in front: the engine draws the ink.
     pub notes: bool,
     /// The app's picture as it means it, 4 bytes a pixel.
-    picture: Vec<u8>, buffers: Vec<Buffer>, front: usize, id: u32,
+    picture: Vec<u8>, pub(crate) buffers: Vec<Buffer>, pub(crate) front: usize, id: u32,
     flips: Vec<Flip>, next_flip: usize, pen: Vec<Sample>, next_pen: usize,
-    queue: VecDeque<(f64, u16, u16, i32)>, abs: [i32; 3], keys: [bool; 2], pub lost: usize,
+    pub(crate) queue: VecDeque<(f64, u16, u16, i32)>, pub(crate) abs: [i32; 3], pub(crate) keys: [bool; 2], pub lost: usize,
     /// (time the picture came up, how many flips are in it)
     pub shown: Vec<f64>,
     /// Moments the engine does nothing at all (seconds from, to): a screenshot holding its loop.
@@ -105,6 +105,17 @@ impl World {
         self.id += 1;
         self.shown.push(self.now);
     }
+    /// The update call: it copies the picture on the screen and holds its caller meanwhile. False: not a box on the panel.
+    pub fn update(&mut self, at: Rect, wave: u8, full: bool, why: Why) -> bool {
+        if at.w == 0 || at.h == 0 || at.x + at.w > W || at.y + at.h > H { return false; }
+        let (call, id, took) = (self.now, self.id, self.panel.call_time(self.now));
+        self.advance(call + took * self.copy_at);
+        let (px, copied) = (&self.buffers[self.front].px, self.now);
+        self.panel.update(call, copied, at, wave, full, why, self.id != id, |x, y| px[(y * W + x) * 4 + 1]);
+        self.advance(call + took);
+        self.panel.call_ended(self.now);
+        true
+    }
     fn pen_event(&mut self, s: Sample) {
         let mut ev = vec![];
         let press = match s.kind { Pen::Down | Pen::Move => 2000, _ => 0 };
@@ -146,41 +157,51 @@ extern "C" {
 }
 #[no_mangle] extern "C" fn sim_plane(id: *mut u32) -> *mut u8 { let w = world(); unsafe { *id = w.id } w.buffers[w.front].px.as_mut_ptr() }
 #[no_mangle] extern "C" fn sim_update(l: u32, t: u32, w: u32, h: u32, wave: i32, full: i32, why: i32) -> i32 {
-    let me = world();
     let at = Rect { x: l as usize, y: t as usize, w: w as usize, h: h as usize };
-    if at.w == 0 || at.h == 0 || at.x + at.w > W || at.y + at.h > H { return -1; }
-    let (call, id, took) = (me.now, me.id, me.panel.call_time(me.now));
-    me.advance(call + took * me.copy_at);
-    let why = [Why::Pen, Why::White, Why::Greys, Why::Settle][why as usize];
-    let (px, copied) = (&me.buffers[me.front].px, me.now);
-    me.panel.update(call, copied, at, wave as u8, full != 0, why, me.id != id, |x, y| px[(y * W + x) * 4 + 1]);
-    me.advance(call + took);
-    me.panel.call_ended(me.now);
-    0
+    if world().update(at, wave as u8, full != 0, [Why::Pen, Why::White, Why::Greys, Why::Settle][why as usize]) { 0 } else { -1 }
 }
 
 pub const COUNTERS: &[&str] = &["syn_dropped", "pen_resyncs", "pen_eager_strokes", "pen_eager_frames", "pen_eager_scrolls", "pen_eager_aways", "pen_idle_fulls", "pen_idle_flips", "predict_draws"];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The functions of epdbridge.c, which run on the tablet.
+    C,
+    /// ../epd-engine.
+    Rust,
+}
+impl Kind {
+    /// EPD_ENGINE=c or rust; c if it is not set.
+    pub fn from_env() -> Kind { match std::env::var("EPD_ENGINE").as_deref() { Ok("rust") => Kind::Rust, Ok("c") | Err(_) => Kind::C, Ok(o) => panic!("EPD_ENGINE is c or rust, not {o:?}") } }
+}
+
+pub(crate) fn unknown(k: &str) -> String { format!("no setting {k:?} here; known: go103_flight_ms, pen_idle_full_ms, pen_eager, ink_min_ms, predict_ms") }
+
 /// The engine's main loop until `end`. `look` sees the world at each of the moments `stops`.
-pub fn run(w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look: &mut dyn FnMut(&World)) -> Result<Vec<(&'static str, i64)>, String> {
+pub fn run(kind: Kind, w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look: &mut dyn FnMut(&World)) -> Result<Vec<(&'static str, i64)>, String> {
+    match kind { Kind::C => run_c(w, conf, end, stops, look), Kind::Rust => crate::rust::run(w, conf, end, stops, look) }
+}
+
+/// One turn after the other, time passing between them where the engine spent none.
+pub(crate) fn turns(w: &mut World, end: f64, stops: &[f64], look: &mut dyn FnMut(&World), pass: &mut dyn FnMut(&mut World, bool)) {
+    let (mut seen, mut stop, mut stalls) = (w.id, 0, w.stalls.clone());
+    while w.now < end {
+        if let Some(k) = stalls.iter().position(|s| s.0 <= w.now) { let s = stalls.remove(k); w.advance(s.1); }
+        let (t, new) = (w.now, w.id != seen);
+        seen = w.id;
+        pass(w, new);
+        if w.now == t { let next = w.next_event().min(t + 0.008).max(t + 0.0005); w.advance(next); }
+        while stop < stops.len() && stops[stop] <= w.now { look(w); stop += 1; }
+    }
+    let rest = w.panel.at_rest(); w.advance(rest);   // what is under way still lands
+    while stop < stops.len() { look(w); stop += 1; }
+}
+
+fn run_c(w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look: &mut dyn FnMut(&World)) -> Result<Vec<(&'static str, i64)>, String> {
     let _one = BUSY.lock().unwrap_or_else(|e| e.into_inner());
     unsafe { WORLD = w; sim_start(W as i32, H as i32, (*WORLD).notes as i32); }
-    for (k, v) in conf {
-        if unsafe { sim_set(CString::new(k.as_str()).unwrap().as_ptr(), *v) } == 0 {
-            return Err(format!("no setting {k:?} here; known: go103_flight_ms, pen_idle_full_ms, pen_eager, ink_min_ms, predict_ms"));
-        }
-    }
-    // from here on the world is reached through WORLD only, as the C side does
-    let (mut seen, mut stop, mut stalls) = (world().id, 0, world().stalls.clone());
-    while world().now < end {
-        if let Some(k) = stalls.iter().position(|s| s.0 <= world().now) { let s = stalls.remove(k); world().advance(s.1); }
-        let (t, new) = (world().now, world().id != seen);
-        seen = world().id;
-        unsafe { sim_pass(new as i32) }
-        if world().now == t { let next = world().next_event().min(t + 0.008).max(t + 0.0005); world().advance(next); }
-        while stop < stops.len() && stops[stop] <= world().now { look(world()); stop += 1; }
-    }
-    let rest = world().panel.at_rest(); world().advance(rest);   // what is under way still lands
-    while stop < stops.len() { look(world()); stop += 1; }
+    for (k, v) in conf { if unsafe { sim_set(CString::new(k.as_str()).unwrap().as_ptr(), *v) } == 0 { return Err(unknown(k)); } }
+    // inside a pass the world is reached through WORLD only
+    turns(w, end, stops, look, &mut |w, new| unsafe { WORLD = w; sim_pass(new as i32) });
     Ok(COUNTERS.iter().map(|k| (*k, unsafe { sim_counter(CString::new(*k).unwrap().as_ptr()) })).collect())
 }

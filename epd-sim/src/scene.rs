@@ -78,15 +78,17 @@ impl Stroke {
 enum Act { Stroke(Stroke), Wait(f64), Paint { a: At, b: At, shade: u8 }, Stall(f64) }
 
 /// A test's story, written in the order it happens.
-pub struct Scene { pub name: String, app: App, page: Vec<Op>, acts: Vec<Act>, conf: Vec<(String, i32)>, copy_at: f64, celsius: i32, given: Option<(Vec<Sample>, Vec<Flip>)> }
+pub struct Scene { pub name: String, app: App, page: Vec<Op>, acts: Vec<Act>, conf: Vec<(String, i32)>, copy_at: f64, celsius: i32, given: Option<(Vec<Sample>, Vec<Flip>)>, kind: engine::Kind }
 
 const SAMPLE_S: f64 = 0.0031; // the pen's own pace
 const START: f64 = 1.1;
 
 impl Scene {
-    pub fn new(app: App) -> Scene { Scene { name: "scene".into(), app, page: vec![], acts: vec![], conf: vec![], copy_at: 1.0, celsius: 30, given: None } }
+    pub fn new(app: App) -> Scene { Scene { name: "scene".into(), app, page: vec![], acts: vec![], conf: vec![], copy_at: 1.0, celsius: 30, given: None, kind: engine::Kind::from_env() } }
     /// Recorded input instead of a story; see `recording`.
     pub fn recorded(app: App, pen: Vec<Sample>, flips: Vec<Flip>) -> Scene { Scene { given: Some((pen, flips)), ..Scene::new(app) } }
+    /// Which engine; without this, the one EPD_ENGINE names.
+    pub fn engine(mut self, kind: engine::Kind) -> Scene { self.kind = kind; self }
     pub fn named(mut self, name: &str) -> Scene { self.name = name.into(); self }
     /// What is on the page before anything happens.
     pub fn page(mut self, a: At, b: At, shade: u8) -> Scene { self.page.push(Op::Fill { at: box_to_panel(a, b), shade }); self }
@@ -171,7 +173,7 @@ impl Scene {
         (w.copy_at, w.panel.celsius, w.stalls, w.notes) = (self.copy_at, self.celsius, stalls, self.app.notes);
         let end = last + if self.given.is_some() { 0.0 } else { 3.0 };
         let stops: Vec<f64> = stops.iter().map(|ms| START + ms / 1000.0).collect();
-        let counters = engine::run(&mut w, &self.conf, end, &stops, look)?;
+        let counters = engine::run(self.kind, &mut w, &self.conf, end, &stops, look)?;
         Ok(Run { name: self.name.clone(), pen, app_delay: self.given.is_none().then_some(self.app.delay_ms / 1000.0), counters, world: w })
     }
 }

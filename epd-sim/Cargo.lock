@@ -30,6 +30,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "epd-engine"
+version = "0.1.0"
+dependencies = [
+ "epd-hal",
+]
+
+[[package]]
 name = "epd-hal"
 version = "0.1.0"
 dependencies = [
@@ -42,6 +49,7 @@ dependencies = [
 name = "epd-sim"
 version = "0.1.0"
 dependencies = [
+ "epd-engine",
  "epd-hal",
  "png",
  "serde",

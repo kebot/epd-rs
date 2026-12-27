@@ -1,0 +1,13 @@
+[package]
+name = "epd-engine"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "The Go 10.3's display engine: what goes to the panel, when and how"
+publish = false
+
+[dependencies]
+epd-hal = { path = "../epd-hal" }
+
+[profile.dev]
+opt-level = 2

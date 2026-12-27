@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Strokes sent fast are black and white on the glass, and the driver believes their greys are drawn. Once the pen has been away
+//! a while they are made white, and drawn again in quality: only their boxes, without a flash of the whole panel.
+use crate::{area::TILE, host::{send_prepared, Host, Sent, Why}, tiles::Tiles};
+use epd_hal::{Rect, Request};
+
+/// The white has gone out by then.
+const WHITE_S: f64 = 0.22;
+
+#[derive(Default)]
+pub struct Redraw {
+    /// White on the glass, their greys still to come.
+    owed: Vec<Rect>, white_at: f64,
+    pub boxes: i64, pub swaps: i64,
+}
+
+/// What the strokes wait for.
+pub struct Quiet { pub since_pen: f64, pub since_picture: f64, pub pen_down: bool, pub finger: bool }
+impl Quiet {
+    fn enough(&self, wait_ms: i32) -> bool { wait_ms > 0 && !self.pen_down && !self.finger && self.since_pen >= wait_ms as f64 / 1000.0 && self.since_picture >= 0.3 }
+}
+
+impl Redraw {
+    /// Another screen is up, and was drawn whole.
+    pub fn forget(&mut self, tiles: &mut Tiles) { self.owed.clear(); tiles.forget_fast(); }
+    /// The next step, if one is due. Returns the boxes that an app's new picture ran into: they need the ordinary clean-up.
+    pub fn step(&mut self, t: f64, quiet: Quiet, wait_ms: i32, host: &mut dyn Host, tiles: &mut Tiles) -> Vec<Rect> {
+        if !self.owed.is_empty() {   // whatever the pen does meanwhile: the strokes are not on the glass
+            if t - self.white_at >= WHITE_S { while let Some(r) = self.owed.last() { if !host.send(Request::quality(*r), Why::Greys) { break; } self.owed.pop(); } }
+            return vec![];
+        }
+        if !tiles.any_fast() || !quiet.enough(wait_ms) { return vec![]; }
+        let mut swapped = vec![];
+        for c in tiles.fast_boxes() {
+            let at = c.pixels(TILE);
+            match send_prepared(host, Request::fast(at), Why::White, &mut |p| tiles.whiten(at, p)) {
+                Sent::Taken => { self.owed.push(at); self.white_at = host.now(); self.boxes += 1; tiles.redrawn(c); }
+                Sent::Swapped => { self.swaps += 1; swapped.push(at); }
+                Sent::Refused => {}
+            }
+        }
+        swapped
+    }
+}

@@ -5,5 +5,6 @@ pub mod engine;
 pub mod panel;
 pub mod recording;
 pub mod report;
+mod rust;
 pub mod scene;
 pub use scene::{at, App, Run, Scene, Stroke};
