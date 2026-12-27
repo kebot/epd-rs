@@ -1,0 +1,3 @@
+# The tablet's build needs no Android NDK: one static file, linked by the linker Rust brings along.
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
