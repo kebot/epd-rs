@@ -23,7 +23,7 @@ fault() { # name, file, sed expression
     rm -rf "$d/target"
 }
 copy "$tmp/base"; check "$tmp/base" "$tmp/base/target" > "$tmp/log" 2>&1 || { cat "$tmp/log"; echo "the engine as it is must pass first" >&2; exit 1; }
-fault greys-not-converted engine.rs 's/black_white(request.at, p))/())/' &
+fault greys-not-converted engine.rs 's/black_white(piece, p))/())/' &
 fault picture-not-put-back host.rs 's/{ \*px = \*old; back += 1; }/{ back += 1; }/' &
 fault redraw-skips-white redraw.rs 's/|p| tiles.whiten(at, p)/|_| ()/' &
 fault redraw-forgets-greys redraw.rs 's/if t - self.white_at >= WHITE_S/if false/' &
