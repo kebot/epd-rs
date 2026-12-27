@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The engine: one `pass` for each turn of the daemon's loop.
-use crate::{area::{around, Region, BLOCKS_Y}, follow::Follow, host::{send_prepared, Host, Sent, Why}, ink::{Brush, Ink, SUB}, pen::{Digitizer, Do, Pen}, redraw::{Quiet, Redraw}, tiles::{Mark, Tiles}, watch::{Changed, Watch}};
-use epd_hal::{Picture, Rect, Request};
+use crate::{area::{around, BLOCKS_Y}, ask::{big, drives_all, Ask, Asks}, asleep::{Screen, Step}, follow::Follow, host::{send_prepared, BufferId, Host, Sent, Why}, ink::{Brush, Ink, SUB}, pen::{Digitizer, Do, Pen}, redraw::{Done, Quiet, Redraw}, refresh::{Due, Now, Refresh, Style}, tiles::{Mark, Tiles}, touch::Touch, watch::{Changed, Watch}};
+use epd_hal::{Mode, Picture, Rect, Request, Wave, H, W};
 
 /// Settings, under the names epd.conf has.
 #[derive(Clone, Debug)]
@@ -28,16 +28,33 @@ impl Pad {
 
 /// What is in front of the user.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Front { pub app: String, pub pad: Option<Pad>, /** An app that draws its own ink, on a light page. */ pub follow_pen: bool, pub finger: bool }
+pub struct Front {
+    pub app: String, pub pad: Option<Pad>,
+    /// An app that draws its own ink, on a light page.
+    pub follow_pen: bool,
+    pub style: Style, pub locked: bool,
+    /// Keys are being typed.
+    pub typing: bool,
+}
 
 pub struct Engine {
     pub config: Config, front: Front,
-    pub pen: Pen, pub ink: Ink, pub tiles: Tiles, pub follow: Follow, pub redraw: Redraw, watch: Watch,
-    /// To be drawn in quality once the page is still.
-    owed: Region, picture_at: f64, settled_for: f64, sent_at: f64, strokes_in: String,
+    pub pen: Pen, pub touch: Touch, pub ink: Ink, pub tiles: Tiles, pub follow: Follow, pub redraw: Redraw, pub refresh: Refresh, pub asks: Asks, pub screen: Screen, watch: Watch,
+    sent_at: f64, strokes_in: String,
     /// This stroke is ours to draw; its first mark is still to come.
     inking: bool, first: bool,
+    /// Ink went out since the last settle.
+    penned: bool,
+    asked_fast: bool,
+    /// The buffer last compared.
+    compared: Option<BufferId>,
 }
+
+fn paint(p: &mut Picture, at: Rect, grey: &[u8]) {
+    for (y, row) in (at.y..).zip(grey.chunks_exact(at.w as usize)) { for (px, g) in p.row_mut(at.x, y, at.w).as_chunks_mut::<4>().0.iter_mut().zip(row) { *px = [*g, *g, *g, 255]; } }
+}
+/// A tapped row's shade belongs to the tap this long.
+const ROW_AFTER_TAP_S: f64 = 0.8;
 
 /// Pure black and white: a fast waveform leaves a grey undrawn while the driver counts it as drawn.
 fn black_white(at: Rect, p: &mut Picture) {
@@ -48,32 +65,140 @@ fn black_white(at: Rect, p: &mut Picture) {
 
 impl Engine {
     pub fn new(config: Config, digitizer: Digitizer) -> Engine {
-        Engine { config, front: Front::default(), pen: Pen::new(digitizer), ink: Ink::new(), tiles: Tiles::new(), follow: Follow::new(), redraw: Redraw::default(), watch: Watch::new(), owed: Region::default(), picture_at: 0.0, settled_for: 0.0, sent_at: 0.0, strokes_in: String::new(), inking: false, first: false }
+        Engine { config, front: Front::default(), pen: Pen::new(digitizer), touch: Touch::default(), ink: Ink::new(), tiles: Tiles::new(), follow: Follow::new(), redraw: Redraw::default(), refresh: Refresh::new(), asks: Asks::default(), screen: Screen::On,
+            watch: Watch::new(), sent_at: 0.0, strokes_in: String::new(), inking: false, first: false, penned: false, asked_fast: false, compared: None }
     }
     /// The picture on the screen counts as drawn.
-    pub fn start(&mut self, host: &mut dyn Host) { if let Some(b) = host.on_screen() { host.read(b, Rect::ALL, &mut |p| { self.watch.compare(p, 0..BLOCKS_Y, &mut Changed::default()); }); } }
-    pub fn front(&mut self, front: Front) { self.front = front; }
+    pub fn start(&mut self, host: &mut dyn Host) { self.known(host); }
+    pub fn front(&mut self, front: Front) {
+        if front.app != self.front.app { self.asks.forget(); }
+        if self.front.pad.is_some() && front.pad.is_none() { self.ink.clear(); }
+        self.front = front;
+    }
+    pub fn ask(&mut self, a: Ask, t: f64) { self.asks.add(a, t); }
+    /// An app wants a box at once, in black and white: a lasso, something dragged.
+    pub fn ask_fast(&mut self, at: Rect) { self.tiles.mark(at, Mark::App); self.asked_fast = true; }
 
     /// One turn. `new_picture`: Android has shown another picture since the last one.
     pub fn pass(&mut self, host: &mut dyn Host, new_picture: bool) {
         let t = host.now();
+        while let Some(e) = host.touch_event() { self.touch.event(e, t); }
+        self.touch.gone(t);
+        if !self.screen.on() { self.sleeping(host, t, new_picture); return; }
         self.ink.lead_ms = self.config.predict_ms;
         self.read_pen(host, t);
-        self.flush(host, t, self.follow.fresh(t));
+        let fresh = self.follow.fresh(t) || (self.asked_fast && new_picture);
+        if self.flush(host, t, fresh) > 0 && fresh { self.asked_fast = false; }
         if new_picture {
-            self.picture_at = t;
+            self.refresh.picture(t, &self.now(t));
             if self.follows() {
                 self.follow.picture(t, &mut self.tiles);
                 self.flush(host, t, true);
                 let moved = self.pen.began.zip(self.pen.at).filter(|_| self.pen.down).map_or((0, 0), |(a, b)| ((b.0 - a.0) / SUB, (b.1 - a.1) / SUB));
-                self.follow.look(t, moved, host, &mut self.watch, &mut self.tiles, &mut self.owed);
+                self.follow.look(t, moved, host, &mut self.watch, &mut self.tiles, &mut self.refresh.owed);
             }
         }
-        self.settle(host);
-        if self.strokes_in != self.front.app { self.tiles.forget_fast(); }
+        self.refresh.tapped(self.touch.taps, self.front.style);
+        self.answer(host);
+        self.show(host);
+        if self.strokes_in != self.front.app { self.redraw.forget(&mut self.tiles); }
         let t = host.now();
-        let quiet = Quiet { since_pen: t - self.pen.seen_at, since_picture: t - self.picture_at, pen_down: self.pen.down, finger: self.front.finger };
-        for r in self.redraw.step(t, quiet, self.config.pen_idle_full_ms, host, &mut self.tiles) { self.owed.add(r); self.picture_at = host.now(); }
+        let quiet = Quiet { since_pen: t - self.pen.seen_at, since_picture: t - self.refresh.last_picture(), pen_down: self.pen.down, finger: self.touch.down, drawn: self.refresh.drawn() };
+        for r in self.redraw.step(t, quiet, self.config.pen_idle_full_ms, host, &mut self.tiles) {
+            match r { Done::Greys(at) => self.copied(host, at), Done::Swapped(at) => { self.refresh.unsure.add(at); self.refresh.owed.add(at); } }
+        }
+    }
+
+    fn now(&self, t: f64) -> Now {
+        let (p, f) = (&self.pen, &self.touch);
+        Now { style: self.front.style, locked: self.front.locked, typing: self.front.typing, pen_down: p.down, pen_up_at: p.up_at, penned: self.penned, inking: self.front.pad.is_some() && self.penned,
+            finger_down: f.down, finger_moved: f.moved, finger_up_at: f.up_at, tapped: f.tapped(t, ROW_AFTER_TAP_S) }
+    }
+    /// Takes over the screen as it is. Returns what changed since the last time, and what stands for its content.
+    fn known(&mut self, host: &mut dyn Host) -> Option<(Option<Rect>, u64)> {
+        let buffer = host.on_screen()?;
+        self.compared = Some(buffer);
+        self.refresh.seen();
+        let (watch, mut found) = (&mut self.watch, None);
+        host.read(buffer, Rect::ALL, &mut |p| found = watch.compare(p, 0..BLOCKS_Y, &mut Changed::default())).then(|| (found, found.map_or(0, |r| watch.sum(r))))
+    }
+    /// After an update: if a picture came up since the last comparison, the driver may have copied that one. Should the app go
+    /// back to the one before, no comparison would show it, so the box is looked at again.
+    fn copied(&mut self, host: &mut dyn Host, at: Rect) { if self.refresh.unseen() || host.on_screen() != self.compared { self.refresh.owed.add(at); } }
+    /// Everything that is not under the pen.
+    fn show(&mut self, host: &mut dyn Host) {
+        let t = host.now();
+        let now = self.now(t);
+        let due = self.refresh.due(t, &now);
+        let (request, why) = match due {
+            Due::Nothing => return,
+            Due::Settle | Due::Live if self.asks.whole() => return,   // the app says itself when its page is done
+            Due::Settle => {
+                if self.front.pad.is_some() { self.ink.clear(); }   // the app has drawn the strokes itself by now
+                let Some((found, sum)) = self.known(host) else { return };
+                let Some(at) = self.refresh.settle(t, &now, found, sum) else { return };
+                (if self.front.style == Style::Speed { Request::fast(at) } else { Request::quality(at) }, Why::Settle)
+            }
+            Due::Live => { let Some((found, _)) = self.known(host) else { return }; let Some(at) = self.refresh.live(found) else { return }; (Request::fast(at), Why::Live) }
+            Due::Show => (Request::fast(Rect::ALL), Why::Live),
+            Due::Clean => { self.known(host); (Request { mode: Mode::Full, ..Request::quality(Rect::ALL) }, Why::Clean) }
+        };
+        let t = host.now();
+        let taken = if request.wave == Wave::Fast {
+            let sent = send_prepared(host, request, why, &mut |p| black_white(request.at, p));
+            if sent == Sent::Swapped { self.refresh.unsure.add(request.at); }
+            sent != Sent::Refused
+        } else { host.send(request, why) };
+        if !taken { self.refresh.owed.add(request.at); return; }   // tried again with the next turn
+        let battery = host.battery();
+        self.refresh.sent(due, request.at, t, host.now(), battery);
+        self.copied(host, request.at);
+        if due == Due::Settle { self.penned = false; }
+        if due == Due::Clean { self.redraw.forget(&mut self.tiles); }
+    }
+    /// What the app in front asked for.
+    fn answer(&mut self, host: &mut dyn Host) {
+        let t = host.now();
+        if self.refresh.busy(t) { return; }
+        let Some(a) = self.asks.due(t, self.refresh.last_picture()) else { return };
+        if let (Some(grey), Some(buffer)) = (&a.picture, host.on_screen()) {
+            if grey.len() == (a.at.w * a.at.h) as usize { host.edit(buffer, a.at, &mut |p| paint(p, a.at, grey)); }
+        }
+        let (full, whole) = (drives_all(&a, self.refresh.ghost.get()), big(a.at, 9, 10));
+        // Before the send: a picture that comes up during it is new. What changed outside the box is still to be drawn.
+        if whole { if let Some((Some(found), _)) = self.known(host) { self.refresh.owed.add(found); } }
+        let r = Request { mode: if full { Mode::Full } else { Mode::Changed }, ..Request::quality(a.at) };
+        if !host.send(r, Why::Asked) { self.asks.add(Ask { ready: true, ..a }, t); return; }
+        self.refresh.answered(a.at, big(a.at, 1, 4), host.now(), host.battery());
+        self.copied(host, a.at);
+        if whole { self.ink.clear(); }
+    }
+    fn sleeping(&mut self, host: &mut dyn Host, t: f64, new_picture: bool) {
+        while host.pen_event().is_some() {}
+        if new_picture { self.refresh.picture(t, &Now::default()); }
+        match self.screen.step(t, self.refresh.last_picture(), || host.frames()) {
+            Step::Nothing => {}
+            Step::Look => {
+                let Some(b) = host.on_screen() else { return };
+                let mut dark = 0;
+                host.read(b, Rect::ALL, &mut |p| dark = (0..H / 16).flat_map(|y| (0..W / 16).map(move |x| (x, y))).filter(|(x, y)| p.luma(x * 16, y * 16) < 64).count());
+                self.screen.looked(t, dark * 2 >= (W / 16 * (H / 16)) as usize);
+            }
+            Step::Paint => { self.refresh.forget(); self.refresh.ask_clean(); self.redraw.forget(&mut self.tiles); }
+            Step::DrawSleep => {
+                let before = host.frames();
+                let sent = host.sleep_picture().filter(|g| g.len() == (W * H) as usize).is_some_and(|g| {
+                    // the kernel copies the buffer Android showed last, and with the display off nobody says which: into all
+                    let mut kept = vec![];
+                    for b in host.buffers() { let mut old = vec![]; if host.edit(b, Rect::ALL, &mut |p| { old = p.copy(Rect::ALL); paint(p, Rect::ALL, &g) }) { kept.push((b, old)); } }
+                    let sent = !kept.is_empty() && host.send(Request { mode: Mode::Full, ..Request::quality(Rect::ALL) }, Why::Sleep);
+                    for (b, old) in kept { host.edit(b, Rect::ALL, &mut |p| p.put(Rect::ALL, &old)); }
+                    sent
+                });
+                self.screen.drawn(host.now(), if sent { before } else { None });
+                self.ink.clear();
+            }
+        }
     }
 
     fn follows(&self) -> bool { self.config.pen_eager && self.front.follow_pen }
@@ -131,7 +256,8 @@ impl Engine {
                 else { host.send(request, Why::Pen) };
             if !taken { continue; }
             self.tiles.sent(&run, until, quick && !run.ink);
-            self.owed.add(request.at);
+            self.refresh.fast(request.at);
+            self.penned = true;
             self.sent_at = t;
             sent += 1;
         }
@@ -141,19 +267,5 @@ impl Engine {
         let white = self.front.pad.is_some_and(|p| p.brush.white);
         let Some(buffer) = host.on_screen() else { return };
         if let Some(area) = self.ink.stamps(buffer, at) { host.edit(buffer, area, &mut |p| self.ink.stamp(buffer, at, white, p)); }
-    }
-
-    /// Once the page is still: one quality pass over everything that changed or went out in black and white.
-    fn settle(&mut self, host: &mut dyn Host) {
-        let t = host.now();
-        let after_pen = if self.front.pad.is_some() { 1.0 } else { 0.35 };
-        if self.settled_for == self.picture_at && self.owed.get().is_none() { return; }
-        if self.pen.down || self.front.finger || t - self.picture_at < 0.6 || t - self.pen.up_at < after_pen { return; }
-        if self.front.pad.is_some() { self.ink.clear(); }   // the app has drawn the strokes itself by now
-        let Some(buffer) = host.on_screen() else { return };
-        let (watch, owed) = (&mut self.watch, &mut self.owed);
-        host.read(buffer, Rect::ALL, &mut |p| if let Some(r) = watch.compare(p, 0..BLOCKS_Y, &mut Changed::default()) { owed.add(r) });
-        self.settled_for = self.picture_at;
-        if let Some(r) = self.owed.get() { if host.send(Request::quality(r), Why::Settle) { self.owed.take(); } }
     }
 }

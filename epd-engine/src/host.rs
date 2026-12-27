@@ -11,8 +11,15 @@ pub enum Why {
     White,
     /// The same strokes, drawn in all their greys.
     Greys,
-    /// The clean-up once the page is still.
+    /// The page once it is still, in all greys.
     Settle,
+    /// While the page moves, or keys are typed.
+    Live,
+    /// The whole panel, every pixel driven.
+    Clean,
+    /// An app asked for it.
+    Asked,
+    Sleep,
 }
 
 /// One event of the pen, as the kernel gives it.
@@ -32,6 +39,15 @@ pub trait Host {
     fn pen_event(&mut self) -> Option<Event>;
     /// None if the kernel would not say.
     fn pen_now(&mut self) -> Option<PenNow>;
+    fn touch_event(&mut self) -> Option<Event> { None }
+    /// Frames the panel has driven since the start.
+    fn frames(&mut self) -> Option<i64> { None }
+    /// Degrees.
+    fn battery(&mut self) -> i32 { 25 }
+    /// Every buffer held: with the display off nobody says which one the driver takes.
+    fn buffers(&mut self) -> Vec<BufferId> { self.on_screen().into_iter().collect() }
+    /// One grey byte a pixel, as the panel lies.
+    fn sleep_picture(&mut self) -> Option<Vec<u8>> { None }
     /// The buffer the screen shows now: the one the driver would copy.
     fn on_screen(&mut self) -> Option<BufferId>;
     /// Looks at a box of a buffer. False if that buffer is gone.

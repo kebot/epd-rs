@@ -3,12 +3,16 @@
 //! `host::Host`, which the tablet's daemon and the simulator (../epd-sim) each have.
 #![forbid(unsafe_code)]
 pub mod area;
+pub mod ask;
+pub mod asleep;
 pub mod engine;
 pub mod follow;
 pub mod host;
 pub mod ink;
 pub mod pen;
 pub mod redraw;
+pub mod refresh;
 pub mod tiles;
 pub mod timing;
+pub mod touch;
 pub mod watch;

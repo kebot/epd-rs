@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What happens in a test: a pen, an app, and time. Positions are as the reader holds the tablet: 1860 across, 2480 down.
-use crate::engine::{self, Flip, Op, Pen, Sample, World};
+use crate::engine::{self, Flip, Op, Pen, Sample, Signal, World};
 use crate::panel::{Rect, Update, H};
 use serde::Deserialize;
 
@@ -10,6 +10,10 @@ pub fn at(x: i32, y: i32) -> At { (x, y) }
 /// On the page to on the panel, and back.
 pub fn to_panel(p: At) -> At { (p.1, H as i32 - 1 - p.0) }
 pub fn to_page(x: usize, y: usize) -> (usize, usize) { (H - 1 - y, x) }
+fn finger(signal: &mut dyn FnMut(f64, Signal), t: f64, at: Option<At>) {
+    let e = match at { Some(p) => { let p = to_panel(p); vec![(3, 0x39, 1), (3, 0x35, p.0), (3, 0x36, p.1)] } None => vec![(3, 0x39, -1)] };
+    for (k, c, v) in e.into_iter().chain([(0, 0, 0)]) { signal(t, Signal::Touch(k, c, v)); }
+}
 fn box_to_panel(a: At, b: At) -> Rect {
     let (l, r, t, d) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.1.max(b.1));
     Rect { x: t.max(0) as usize, y: (H as i32 - 1 - r).max(0) as usize, w: (d - t + 1) as usize, h: (r - l + 1) as usize }
@@ -75,7 +79,7 @@ impl Stroke {
     }
 }
 
-enum Act { Stroke(Stroke), Wait(f64), Paint { a: At, b: At, shade: u8 }, Stall(f64) }
+enum Act { Stroke(Stroke), Wait(f64), Paint { a: At, b: At, shade: u8 }, Stall(f64), Signal(Signal), Swipe { a: At, b: At, ms: f64, fling_ms: f64 }, Tap(At) }
 
 /// A test's story, written in the order it happens.
 pub struct Scene { pub name: String, app: App, page: Vec<Op>, acts: Vec<Act>, conf: Vec<(String, i32)>, copy_at: f64, celsius: i32, given: Option<(Vec<Sample>, Vec<Flip>)>, kind: engine::Kind }
@@ -104,13 +108,43 @@ impl Scene {
     pub fn copy_at(mut self, part: f64) -> Scene { self.copy_at = part.clamp(0.0, 1.0); self }
     pub fn celsius(mut self, c: i32) -> Scene { self.celsius = c; self }
 
-    fn build(&self) -> (Vec<Sample>, Vec<Flip>, Vec<(f64, f64)>, f64) {
+    /// Something happens that is neither pen nor picture. The Rust engine only.
+    pub fn signal(mut self, s: Signal) -> Scene { self.acts.push(Act::Signal(s)); self }
+    /// A finger drags the page along, and the page runs on for `fling_ms` after it. The Rust engine only.
+    pub fn swipe(mut self, a: At, b: At, ms: u32, fling_ms: u32) -> Scene { self.acts.push(Act::Swipe { a, b, ms: ms as f64, fling_ms: fling_ms as f64 }); self }
+    /// A finger's tap; what the app does about it comes with the next acts.
+    pub fn tap(mut self, p: At) -> Scene { self.acts.push(Act::Tap(p)); self }
+
+    fn signals(&self) -> std::collections::VecDeque<(f64, Signal)> {
+        let mut out = vec![];
+        self.build_with(&mut |t, s| out.push((t, s)));
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.into()
+    }
+    fn build(&self) -> (Vec<Sample>, Vec<Flip>, Vec<(f64, f64)>, f64) { self.build_with(&mut |_, _| {}) }
+    fn build_with(&self, signal: &mut dyn FnMut(f64, Signal)) -> (Vec<Sample>, Vec<Flip>, Vec<(f64, f64)>, f64) {
         if let Some((pen, flips)) = &self.given { let end = pen.last().map_or(START, |s| s.t) + 3.0; return (pen.clone(), flips.clone(), vec![], end); }
         let (mut t, mut pen, mut flips, mut stalls, mut hold) = (START, vec![], vec![], vec![], None);
         for act in &self.acts {
             match act {
                 Act::Wait(ms) => t += ms / 1000.0,
                 Act::Stall(ms) => hold = Some(ms / 1000.0),
+                Act::Signal(s) => signal(t, s.clone()),
+                Act::Tap(p) => { finger(signal, t, Some(*p)); t += 0.06; finger(signal, t, None); }
+                Act::Swipe { a, b, ms, fling_ms } => {
+                    let (n, way) = ((ms / 10.0).ceil() as i32, b.1 - a.1);
+                    for i in 0..=n { finger(signal, t + i as f64 * 0.01, Some((a.0 + (b.0 - a.0) * i / n, a.1 + way * i / n))); }
+                    let up = t + n as f64 * 0.01 + 0.005;
+                    finger(signal, up, None);
+                    let (speed, mut done, mut at) = (way as f64 / (ms / 1000.0), 0, t + 0.03);
+                    while at < up + fling_ms / 1000.0 {
+                        let after = (at - up).max(0.0);
+                        let to = (way as f64 * ((at - t) * 1000.0 / ms).min(1.0) + speed * (after - after * after / (fling_ms / 500.0)).max(0.0)) as i32;
+                        if to != done { flips.push(Flip { t: at, ops: vec![Op::Scroll { by: to - done }] }); done = to; }
+                        at += 0.0167;
+                    }
+                    t = up + fling_ms / 1000.0;
+                }
                 Act::Paint { a, b, shade } => flips.push(Flip { t, ops: vec![Op::Fill { at: box_to_panel(*a, *b), shade: *shade }] }),
                 Act::Stroke(s) => {
                     let p = to_panel(s.point(0.0));
@@ -130,6 +164,7 @@ impl Scene {
             }
         }
         flips.sort_by(|a, b| a.t.total_cmp(&b.t));
+        flips.dedup_by(|b, a| b.t - a.t < 0.005 && { a.ops.append(&mut b.ops); true });   // one picture of the compositor holds both
         (pen, flips, stalls, t)
     }
     /// The app's pictures of one stroke.
@@ -170,6 +205,8 @@ impl Scene {
     pub fn run_seen(&self, stops: &[f64], look: &mut dyn FnMut(&World)) -> Result<Run, String> {
         let (pen, flips, stalls, last) = self.build();
         let mut w = World::new(&self.page, flips, pen.clone());
+        w.signals = self.signals();
+        if self.kind == engine::Kind::C && !w.signals.is_empty() { return Err("fingers and signals are for the Rust engine".into()); }
         (w.copy_at, w.panel.celsius, w.stalls, w.notes) = (self.copy_at, self.celsius, stalls, self.app.notes);
         let end = last + if self.given.is_some() { 0.0 } else { 3.0 };
         let stops: Vec<f64> = stops.iter().map(|ms| START + ms / 1000.0).collect();

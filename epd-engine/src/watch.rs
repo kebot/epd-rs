@@ -27,6 +27,8 @@ impl Watch {
     pub fn new() -> Watch { Watch { known: vec![255; N] } }
     /// The pixels a range of block rows covers.
     pub fn area(rows: &Range<usize>) -> Rect { let y = rows.start as u32 * BLOCK; Rect { x: 0, y, w: W, h: (rows.end as u32 * BLOCK).min(H) - y } }
+    /// Stands for the content of a box, as last looked at.
+    pub fn sum(&self, r: Rect) -> u64 { Cells::of(r, BLOCK).iter().fold(0xcbf29ce484222325, |h, (x, y)| (h ^ self.known[y * BLOCKS_X + x] as u64).wrapping_mul(0x100000001b3)) }
     /// Compares some block rows with what is known, which takes them over. Adds what changed to `out`, returns the box round
     /// it, one block wider on each side.
     pub fn compare(&mut self, p: &Picture, rows: Range<usize>, out: &mut Changed) -> Option<Rect> {

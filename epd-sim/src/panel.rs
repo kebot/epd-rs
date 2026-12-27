@@ -11,7 +11,7 @@ pub const FRAME_S: f64 = 1.0 / 85.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Why { Pen, White, Greys, Settle, Test }
+pub enum Why { Pen, White, Greys, Settle, Live, Clean, Asked, Sleep, Test }
 
 /// How sure a rule is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]

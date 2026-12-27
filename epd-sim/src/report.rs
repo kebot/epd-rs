@@ -107,7 +107,7 @@ impl Run {
         let mut ev: Vec<(f64, String)> = vec![];
         if let Some(s) = self.pen.iter().find(|s| matches!(s.kind, crate::engine::Pen::Down | crate::engine::Pen::Move) && (s.x - x as i32).abs() < 8 && (s.y - y as i32).abs() < 8) { ev.push((s.t, "the pen passes here".into())); }
         for u in self.updates().iter().filter(|u| u.at.has(x, y)) {
-            let why = match u.why { Why::Pen => "the pen is or was near", Why::White => "the pen is away: strokes to white first", Why::Greys => "then their greys", Why::Settle => "the page is at rest: quality pass", Why::Test => "asked for by the test" };
+            let why = match u.why { Why::Pen => "the pen is or was near", Why::White => "the pen is away: strokes to white first", Why::Greys => "then their greys", Why::Settle => "the page is at rest: quality pass", Why::Live => "the page moves, or keys are typed", Why::Clean => "a clean of the whole panel", Why::Asked => "the app asked for it", Why::Sleep => "the sleep picture", Why::Test => "asked for by the test" };
             ev.push((u.call, format!("update {} {}{} ({why}): {} pixels changed in its box, {} frames{}", u.n, if u.wave == 2 { "quality" } else { "fast" }, if u.full { ", FULL: flashes" } else { "" }, u.changed, u.frames, if u.swapped { "; the app swapped its picture during the call, so the driver copied the new one unprepared" } else { "" })));
         }
         ev.sort_by(|a, b| a.0.total_cmp(&b.0));

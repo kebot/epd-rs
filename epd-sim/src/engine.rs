@@ -13,6 +13,14 @@ pub enum Pen { Near, Down, Move, Up, Away }
 #[derive(Clone, Copy, Debug)]
 pub struct Sample { pub t: f64, pub kind: Pen, pub x: i32, pub y: i32 }
 
+/// What reaches the engine besides the pen and the pictures.
+#[derive(Clone, Debug)]
+pub enum Signal {
+    /// The touch screen: kind, code, value.
+    Touch(u16, u16, i32),
+    Display(bool), QuickPanel, CleanAsked, Typing(bool), Speed(bool), Ask(epd_engine::ask::Ask),
+}
+
 /// What the plane shows. The compositor draws anew only what the app changed, so what the engine wrote elsewhere stays.
 pub(crate) struct Buffer { pub(crate) px: Vec<u8>, stale: Vec<Rect> }
 #[repr(C)]
@@ -28,6 +36,7 @@ pub struct World {
     picture: Vec<u8>, pub(crate) buffers: Vec<Buffer>, pub(crate) front: usize, id: u32,
     flips: Vec<Flip>, next_flip: usize, pen: Vec<Sample>, next_pen: usize,
     pub(crate) queue: VecDeque<(f64, u16, u16, i32)>, pub(crate) abs: [i32; 3], pub(crate) keys: [bool; 2], pub lost: usize,
+    pub signals: VecDeque<(f64, Signal)>, pub(crate) arrived: VecDeque<Signal>, pub(crate) touches: VecDeque<(f64, u16, u16, i32)>,
     /// (time the picture came up, how many flips are in it)
     pub shown: Vec<f64>,
     /// Moments the engine does nothing at all (seconds from, to): a screenshot holding its loop.
@@ -75,13 +84,14 @@ impl World {
         for op in page { apply(&mut px, op); }
         let luma: Vec<u8> = px.as_chunks::<4>().0.iter().map(|p| p[1]).collect();
         World { now: 1.0, panel: Panel::new(&luma), copy_at: 1.0, notes: false, buffers: (0..3).map(|_| Buffer { px: px.clone(), stale: vec![] }).collect(), picture: px, front: 0, id: 1, flips, next_flip: 0, pen, next_pen: 0,
-            queue: VecDeque::new(), abs: [-1, -1, 0], keys: [false; 2], lost: 0, shown: vec![], stalls: vec![] }
+            queue: VecDeque::new(), abs: [-1, -1, 0], keys: [false; 2], lost: 0, signals: VecDeque::new(), arrived: VecDeque::new(), touches: VecDeque::new(), shown: vec![], stalls: vec![] }
     }
     /// The app's own picture there: what the glass ought to show.
     pub fn luma(&self, x: usize, y: usize) -> u8 { self.picture[(y * W + x) * 4 + 1] }
     pub fn picture_id(&self) -> u32 { self.id }
     fn next_event(&self) -> f64 {
         let f = self.flips.get(self.next_flip).map_or(f64::MAX, |f| f.t);
+        let f = self.signals.front().map_or(f, |s| s.0.min(f));
         self.pen.get(self.next_pen).map_or(f, |p| p.t.min(f))
     }
     /// Time passes: the pen moves on, the app shows its pictures, the panel drives.
@@ -91,6 +101,7 @@ impl World {
             if t > to { break; }
             self.now = self.now.max(t);
             if self.pen.get(self.next_pen).is_some_and(|p| p.t <= t) { let s = self.pen[self.next_pen]; self.next_pen += 1; self.pen_event(s); }
+            else if self.signals.front().is_some_and(|s| s.0 <= t) { match self.signals.pop_front().unwrap() { (t, Signal::Touch(k, c, v)) => self.touches.push_back((t, k, c, v)), (_, s) => self.arrived.push_back(s) } }
             else { self.flip(); }
         }
         self.now = self.now.max(to);

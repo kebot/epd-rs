@@ -1,17 +1,23 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # As faults.sh, for the Rust engine (../epd-engine): breaks a copy in one way at a time; its own tests or the simulator's must
-# fail. Four at a time. sh tests/faults-rust.sh
+# fail. Four at a time, 90 s each at the most.
+#   sh tests/faults-rust.sh [name...]     all, or only the named ones
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd); tools=$(dirname "$here"); tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export EPD_ENGINE_C="$tools/epdbridge/cleanbuild/epdbridge.c" EPD_ENGINE=rust
 copy() { mkdir "$1"; for c in epd-hal epd-engine epd-sim; do mkdir "$1/$c"; (cd "$tools/$c" && tar cf - --exclude ./target .) | tar xf - -C "$1/$c"; done; mkdir -p "$1/epdbridge"; ln -s "$tools/epdbridge/cleanbuild" "$1/epdbridge/cleanbuild"; }
-check() { CARGO_TARGET_DIR="$2" cargo test --no-fail-fast --manifest-path "$1/epd-engine/Cargo.toml" && a=0 || a=1; CARGO_TARGET_DIR="$2" cargo test --no-fail-fast --manifest-path "$1/epd-sim/Cargo.toml" && [ $a = 0 ]; }
+check() { CARGO_TARGET_DIR="$2" limit 90 cargo test --no-fail-fast --manifest-path "$1/epd-engine/Cargo.toml" && a=0 || a=1; CARGO_TARGET_DIR="$2" limit 90 cargo test --no-fail-fast --manifest-path "$1/epd-sim/Cargo.toml" && [ $a = 0 ]; }
+only=" $* "
+# a command with a limit in seconds; its children go with it
+limit() { perl -e '$s = shift; $p = fork; if (!$p) { setpgrp; exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill "KILL", -$p; waitpid $p, 0; print "TIMED OUT after $s s\n"; exit 124 }; alarm $s; waitpid $p, 0; exit($? ? 1 : 0)' "$@"; }
 fault() { # name, file, sed expression
+    [ "$only" = "  " ] || case "$only" in *" $1 "*) ;; *) return ;; esac
     d="$tmp/$1"; copy "$d"; f="$d/epd-engine/src/$2"
     sed "$3" "$f" > "$d/x"; if cmp -s "$d/x" "$f"; then echo "STALE  $1: its line is not in $2 any more"; echo x >> "$tmp/bad"; return; fi
     cat "$d/x" > "$f"; cp -Rp "$tmp/base/target" "$d/target"   # the libraries, built once
     if check "$d" "$d/target" > "$d/log" 2>&1; then echo "MISSED $1"; echo x >> "$tmp/bad"
+    elif grep -q '^TIMED OUT' "$d/log"; then echo "caught $1: a test did not come to an end"
     elif grep -q 'could not compile\|failed to run custom build' "$d/log"; then echo "BROKEN $1: does not compile"; echo x >> "$tmp/bad"
     else echo "caught $1: $(grep -c '^test .*FAILED' "$d/log") tests"; fi
     rm -rf "$d/target"
@@ -30,11 +36,26 @@ wait
 fault no-look-elsewhere follow.rs 's/tiles.mark_tile(tx, ty, Mark::App);/;/' &
 fault trail-too-short follow.rs 's/const HOT_S: f64 = 0.13/const HOT_S: f64 = 0.02/' &
 fault scroll-not-seen follow.rs 's/H as u64 \/ 5/H as u64 * 5/' &
-fault settle-never engine.rs 's/if self.pen.down || self.front.finger || t/if true || t/' &
+fault settle-never refresh.rs 's/if still >= quiet || at_last {/if false {/' &
 wait
 fault ink-not-stamped engine.rs 's/self.ink.stamp(buffer, at, white, p)/()/' &
 fault tail-not-taken-back ink.rs 's/p.set(k.1, k.2, v.0);//' &
 fault tail-too-long ink.rs 's/lead_px: 18/lead_px: 60/' &
 fault nib-too-thin ink.rs 's/((r \* 4.0 + 0.5) as i32).clamp(4, self.max)/4/' &
+wait
+fault settle-too-late refresh.rs 's/const QUIET_S: f64 = 0.02/const QUIET_S: f64 = 0.4/' &
+fault never-at-last refresh.rs 's/t - f >= AT_LAST_S/false/' &
+fault scroll-too-often refresh.rs 's/const LIVE_S: f64 = 0.115/const LIVE_S: f64 = 0.03/' &
+fault swap-ignored engine.rs 's/if sent == Sent::Swapped {/if false {/' &
+wait
+fault later-picture-forgotten engine.rs 's/if self.refresh.unseen() || host.on_screen() != self.compared/if false/' &
+fault redraw-before-the-page engine.rs 's/drawn: self.refresh.drawn()/drawn: true/' &
+fault row-at-once refresh.rs 's/const ROW_S: f64 = 0.25/const ROW_S: f64 = 0.0/' &
+fault panel-after-the-greys refresh.rs 's/{ Due::Show } else { Due::Nothing };/{ Due::Show } else { Due::Settle };/' &
+wait
+fault asks-ignored engine.rs 's/^        self.answer(host);$//' &
+fault wake-paints-the-black asleep.rs 's/if dark { \*lit_at = None }/if false { *lit_at = None }/' &
+fault sleep-picture-stays engine.rs 's/for (b, old) in kept {/for (b, old) in kept.into_iter().take(0) {/' &
+fault cursor-costs refresh.rs 's/let skip = self.times >= 2/let skip = false/' &
 wait
 [ ! -s "$tmp/bad" ] && echo "every fault was caught"

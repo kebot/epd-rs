@@ -14,31 +14,37 @@ pub struct Redraw {
     pub boxes: i64, pub swaps: i64,
 }
 
+/// What a step did.
+pub enum Done { /** In quality; done with. */ Greys(Rect), /** An app's new picture ran into it: what the driver holds there is not known. */ Swapped(Rect) }
+
 /// What the strokes wait for.
-pub struct Quiet { pub since_pen: f64, pub since_picture: f64, pub pen_down: bool, pub finger: bool }
+pub struct Quiet { pub since_pen: f64, pub since_picture: f64, pub pen_down: bool, pub finger: bool,
+    /// All of the screen's changes are drawn. The white boxes take the tiles between the strokes along: a change still to be
+    /// drawn there would go out fast, its greys lost.
+    pub drawn: bool }
 impl Quiet {
-    fn enough(&self, wait_ms: i32) -> bool { wait_ms > 0 && !self.pen_down && !self.finger && self.since_pen >= wait_ms as f64 / 1000.0 && self.since_picture >= 0.3 }
+    fn enough(&self, wait_ms: i32) -> bool { wait_ms > 0 && !self.pen_down && !self.finger && self.drawn && self.since_pen >= wait_ms as f64 / 1000.0 && self.since_picture >= 0.3 }
 }
 
 impl Redraw {
     /// Another screen is up, and was drawn whole.
     pub fn forget(&mut self, tiles: &mut Tiles) { self.owed.clear(); tiles.forget_fast(); }
-    /// The next step, if one is due. Returns the boxes that an app's new picture ran into: they need the ordinary clean-up.
-    pub fn step(&mut self, t: f64, quiet: Quiet, wait_ms: i32, host: &mut dyn Host, tiles: &mut Tiles) -> Vec<Rect> {
+    /// The next step, if one is due.
+    pub fn step(&mut self, t: f64, quiet: Quiet, wait_ms: i32, host: &mut dyn Host, tiles: &mut Tiles) -> Vec<Done> {
+        let mut did = vec![];
         if !self.owed.is_empty() {   // whatever the pen does meanwhile: the strokes are not on the glass
-            if t - self.white_at >= WHITE_S { while let Some(r) = self.owed.last() { if !host.send(Request::quality(*r), Why::Greys) { break; } self.owed.pop(); } }
-            return vec![];
+            if t - self.white_at >= WHITE_S { while let Some(r) = self.owed.last() { if !host.send(Request::quality(*r), Why::Greys) { break; } did.push(Done::Greys(*r)); self.owed.pop(); } }
+            return did;
         }
         if !tiles.any_fast() || !quiet.enough(wait_ms) { return vec![]; }
-        let mut swapped = vec![];
         for c in tiles.fast_boxes() {
             let at = c.pixels(TILE);
             match send_prepared(host, Request::fast(at), Why::White, &mut |p| tiles.whiten(at, p)) {
                 Sent::Taken => { self.owed.push(at); self.white_at = host.now(); self.boxes += 1; tiles.redrawn(c); }
-                Sent::Swapped => { self.swaps += 1; swapped.push(at); }
+                Sent::Swapped => { self.swaps += 1; did.push(Done::Swapped(at)); }
                 Sent::Refused => {}
             }
         }
-        swapped
+        did
     }
 }
