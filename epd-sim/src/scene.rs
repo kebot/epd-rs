@@ -252,9 +252,14 @@ impl Run {
     /// Milliseconds from the start of the story.
     pub fn ms(t: f64) -> f64 { (t - START) * 1000.0 }
     /// Of each pen sample's ink, seconds from the picture that first held it to the return of its update; None: never sent.
+    /// A pen that rests draws nothing more: the ink of all its samples there was held with that of the first one.
     pub fn waits(&self) -> Vec<Option<f64>> {
-        let samples = self.pen.iter().filter(|s| matches!(s.kind, Pen::Down | Pen::Move));
-        self.delays(None).into_iter().zip(samples).map(|(d, s)| Some(s.t + d? - self.held.iter().find(|h| h.0 >= s.t - 1e-6)?.1)).collect()
+        let samples = || self.pen.iter().filter(|s| matches!(s.kind, Pen::Down | Pen::Move));
+        let mut drew: Option<Sample> = None;
+        let drawn: Vec<(f64, f64)> = samples().map(|s| { let d = *drew.insert(drew.filter(|d| s.kind == Pen::Move && (d.x, d.y) == (s.x, s.y)).unwrap_or(*s)); (s.t, d.t) }).collect();
+        let held = |t: f64| { let drew = drawn.iter().find(|d| d.0 == t)?.1; Some(self.held.iter().find(|h| h.0 >= drew - 1e-6)?.1) };
+        let shown = |t: f64| { let h = held(t)? - 1e-6; self.world.shown.iter().copied().find(|v| *v >= h) };
+        self.delays(Some(&shown)).into_iter().zip(samples()).map(|(d, s)| Some(s.t + d? - held(s.t)?)).collect()
     }
     /// For each pen sample, seconds until the return of an update call that can hold its ink, which is when the tablet's own
     /// log (send_trace) notes it; None: there was none.
