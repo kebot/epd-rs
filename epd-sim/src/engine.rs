@@ -19,6 +19,8 @@ pub enum Signal {
     /// The touch screen: kind, code, value.
     Touch(u16, u16, i32),
     Display(bool), QuickPanel, CleanAsked, Typing(bool), Speed(bool), Ask(epd_engine::ask::Ask),
+    /// The app has drawn a finished stroke itself, in this box.
+    Dry(epd_hal::Rect),
 }
 
 /// What the plane shows. The compositor draws anew only what the app changed, so what the engine wrote elsewhere stays.

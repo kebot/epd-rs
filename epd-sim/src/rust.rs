@@ -48,6 +48,7 @@ pub fn run(w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look:
                 Signal::CleanAsked => e.refresh.ask_clean(),
                 Signal::Typing(on) => front.typing = on,
                 Signal::Speed(on) => front.style = if on { Style::Speed } else { Style::Quality },
+                Signal::Dry(at) => e.ask_dry(at),
                 Signal::Ask(a) => e.ask(a, w.now),
             }
             e.front(front.clone());

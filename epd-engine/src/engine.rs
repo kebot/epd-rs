@@ -179,7 +179,7 @@ impl Engine {
     fn answer(&mut self, host: &mut dyn Host) {
         let t = host.now();
         if self.refresh.busy(t) || self.pen.down { return; }
-        if t - self.pen.up_at > DRY_S { if let Some(at) = self.dry.take() { self.asks.add(Ask { at, full: false, picture: None, ready: false }, t); } }
+        if t - self.pen.up_at > DRY_S { if let Some(at) = self.dry.take() { self.asks.add(Ask { at, full: false, picture: None, ready: false, gentle: true }, t); } }
         let Some(a) = self.asks.due(t, self.refresh.last_picture()) else { return };
         if let (Some(grey), Some(buffer)) = (&a.picture, host.on_screen()) {
             if grey.len() == (a.at.w * a.at.h) as usize { host.edit(buffer, a.at, &mut |p| paint(p, a.at, grey)); }

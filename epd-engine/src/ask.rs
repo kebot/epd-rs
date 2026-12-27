@@ -12,6 +12,8 @@ pub struct Ask {
     pub picture: Option<Vec<u8>>,
     /// The box is on the screen already as the app means it: no new picture will come.
     pub ready: bool,
+    /// Never every pixel: a stroke the app has finished. Even a small box driven so flashes the whole panel.
+    pub gentle: bool,
 }
 
 /// Android's picture is waited for no longer than this.
@@ -24,7 +26,7 @@ impl Asks {
         self.at = t;
         self.ask = Some(match self.ask.take() {
             None => a,
-            Some(b) => { let at = union(a.at, b.at); let picture = [a.picture.filter(|_| a.at == at), b.picture.filter(|_| b.at == at)].into_iter().flatten().next(); Ask { at, full: a.full || b.full, picture, ready: a.ready && b.ready } }
+            Some(b) => { let at = union(a.at, b.at); let picture = [a.picture.filter(|_| a.at == at), b.picture.filter(|_| b.at == at)].into_iter().flatten().next(); Ask { at, full: a.full || b.full, picture, ready: a.ready && b.ready, gentle: a.gentle && b.gentle } }
         });
     }
     pub fn waiting(&self) -> bool { self.ask.is_some() }
@@ -41,18 +43,18 @@ impl Asks {
 pub fn big(r: Rect, part: u64, of: u64) -> bool { r.w as u64 * r.h as u64 * of >= W as u64 * H as u64 * part }
 /// Every pixel driven? A small box where black and white went out before needs it, or a trace of what was rubbed out stays. A
 /// large one never: the whole screen would flash.
-pub fn drives_all(a: &Ask, ghost: Option<Rect>) -> bool { !big(a.at, 1, 4) && (a.full || ghost.is_some_and(|g| common(g, a.at).is_some())) }
+pub fn drives_all(a: &Ask, ghost: Option<Rect>) -> bool { !a.gentle && !big(a.at, 1, 4) && (a.full || ghost.is_some_and(|g| common(g, a.at).is_some())) }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn ask(x: u32, full: bool) -> Ask { Ask { at: Rect { x, y: 0, w: 100, h: 100 }, full, picture: None, ready: false } }
+    fn ask(x: u32, full: bool) -> Ask { Ask { at: Rect { x, y: 0, w: 100, h: 100 }, full, picture: None, ready: false, gentle: false } }
     #[test]
     fn waits_for_the_picture_but_not_for_ever() {
         let mut q = Asks::default();
         q.add(ask(0, false), 1.0); q.add(ask(200, true), 1.0);
         assert_eq!(q.due(1.1, 0.9), None);
-        assert_eq!(q.due(1.1, 1.05), Some(Ask { at: Rect { x: 0, y: 0, w: 300, h: 100 }, full: true, picture: None, ready: false }));
+        assert_eq!(q.due(1.1, 1.05), Some(Ask { at: Rect { x: 0, y: 0, w: 300, h: 100 }, full: true, picture: None, ready: false, gentle: false }));
         q.add(ask(0, false), 2.0);
         assert!(q.due(2.36, 1.0).is_some() && !q.waiting());
     }

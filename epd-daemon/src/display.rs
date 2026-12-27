@@ -53,7 +53,7 @@ fn wish(e: &mut Engine, app: &str, w: Wish, t: f64) {
         Wish::Greys { at, full, picture } => {
             // read once: a file that stays would be written back to the flash
             let picture = picture.then(|| app_file(app, "epd_page")).flatten().and_then(|p| { let b = fs::read(&p).ok(); let _ = fs::remove_file(&p); ring::picture(&b?, at) });
-            e.ask(Ask { at, full, picture, ready: false }, t);
+            e.ask(Ask { at, full, picture, ready: false, gentle: false }, t);
         }
     }
 }

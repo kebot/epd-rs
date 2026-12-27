@@ -117,7 +117,7 @@ fn sleep_shows_its_picture_and_a_wake_the_page() {
 }
 #[test]
 fn an_apps_page_goes_once_and_when_it_asks() {
-    let ask = Ask { at: epd_hal::Rect::ALL, full: false, picture: None, ready: false };
+    let ask = Ask { at: epd_hal::Rect::ALL, full: false, picture: None, ready: false, gentle: false };
     let r = new_page(page().signal(Signal::Ask(ask)).wait_ms(60)).run();
     assert_eq!(whys(&r), [Why::Asked]);
     complete(&r);
@@ -125,18 +125,30 @@ fn an_apps_page_goes_once_and_when_it_asks() {
 #[test]
 fn an_apps_picture_does_not_wait_for_androids() {
     let (a, b) = (at(300, 300), at(499, 499));
-    let r = page().signal(Signal::Ask(Ask { at: boxed(a, b), full: false, picture: Some(vec![0; 40000]), ready: false })).wait_ms(120).app_paints(a, b, 0).run();
+    let r = page().signal(Signal::Ask(Ask { at: boxed(a, b), full: false, picture: Some(vec![0; 40000]), ready: false, gentle: false })).wait_ms(120).app_paints(a, b, 0).run();
     assert!(whys(&r)[0] == Why::Asked && times(&r)[0] < 40.0);
     complete(&r);
 }
 #[test]
 fn rubbed_out_ink_leaves_no_trace_where_the_app_asks() {
     let s = Scene::new(App::notes()).engine(Kind::Rust).pen(Stroke::line(at(300, 300), at(600, 300))).wait_ms(300);
-    let r = s.app_paints(at(280, 280), at(640, 320), 255).signal(Signal::Ask(Ask { at: boxed(at(280, 280), at(640, 320)), full: true, picture: None, ready: true })).run();
+    let r = s.app_paints(at(280, 280), at(640, 320), 255).signal(Signal::Ask(Ask { at: boxed(at(280, 280), at(640, 320)), full: true, picture: None, ready: true, gentle: false })).run();
     assert!(r.updates().iter().any(|u| u.why == Why::Asked && u.full && u.at.w < 200));
     complete(&r);
 }
 
+/// A flash of even a small box flashes the whole panel (the owner, twice).
+#[test]
+fn a_finished_stroke_never_flashes() {
+    let mut s = Scene::new(App::notes()).engine(Kind::Rust);
+    for i in 0..3 {
+        let (a, b) = (to_panel(at(300, 400 + i * 120)), to_panel(at(900, 380 + i * 120)));
+        s = s.pen(Stroke::line(at(300, 400 + i * 120), at(900, 380 + i * 120))).signal(Signal::Dry(epd_hal::Rect { x: b.0 as u32 - 20, y: b.1 as u32 - 20, w: (a.0 - b.0) as u32 + 40, h: (a.1 - b.1) as u32 + 40 })).wait_ms(1500);
+    }
+    let r = s.run();
+    assert!(whys(&r).contains(&Why::Asked) && r.updates().iter().all(|u| !u.full), "{:?}", r.updates().iter().filter(|u| u.full).map(|u| (u.why, u.at)).collect::<Vec<_>>());
+    complete(&r);
+}
 /// These found faults: a later picture copied than was compared, greys lost beside a stroke.
 const ONCE_WRONG: [u64; 18] = [388, 486, 526, 580, 749, 821, 832, 909, 1034, 1245, 1318, 1448, 1580, 1649, 1815, 1826, 1842, 1934];
 /// Anything in any order: the glass must end as the screen, without a full flash nobody asked for.
@@ -162,7 +174,7 @@ fn chance(seed: u64) -> Option<String> {
                 4 => { cleans = true; s.signal(Signal::CleanAsked) }
                 5 => s.signal(Signal::Typing(dice(2) == 0)),
                 6 => s.pen(Stroke::line(a, b).over_ms(200 + dice(500) as u32)),
-                7 => s.signal(Signal::Ask(Ask { at: boxed(a, b), full: dice(2) == 0, picture: None, ready: false })).wait_ms(dice(100) as u32).app_paints(a, b, dice(255) as u8),
+                7 => s.signal(Signal::Ask(Ask { at: boxed(a, b), full: dice(2) == 0, picture: None, ready: false, gentle: false })).wait_ms(dice(100) as u32).app_paints(a, b, dice(255) as u8),
                 8 => { cleans = true; s.signal(Signal::Display(false)).wait_ms(dice(2500) as u32).signal(Signal::Display(true)).wait_ms(30) }
                 9 => s.engine_held_ms(dice(300) as u32),
                 _ => s.app_paints(a, b, dice(255) as u8),
