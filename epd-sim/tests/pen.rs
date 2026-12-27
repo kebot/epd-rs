@@ -4,7 +4,7 @@ use epd_sim::{at, panel::Why, scene::Tool, App, Run, Scene, Stroke};
 
 #[test]
 fn a_grey_stroke_is_complete() {
-    Scene::new(App::excalidraw())
+    Scene::new(App::dark_grey())
         .named("grey stroke")
         .pen(Stroke::line(at(300, 500), at(1500, 1900)))
         .run()
@@ -17,7 +17,7 @@ fn a_grey_stroke_is_complete() {
 /// The test above can fail: without the redraw the greys are lost, wherever the app happens to swap its picture.
 #[test]
 fn without_the_redraw_greys_are_lost() {
-    let run = Scene::new(App::excalidraw()).named("no redraw").set("pen_idle_full_ms", 0).pen(Stroke::scribble(at(300, 900), at(1500, 900))).run();
+    let run = Scene::new(App::dark_grey()).named("no redraw").set("pen_idle_full_ms", 0).pen(Stroke::scribble(at(300, 900), at(1500, 900))).run();
     let g = run.summary().glass;
     assert!(g.missing + g.off_shade > 100, "{g:?}");
 }
@@ -25,7 +25,7 @@ fn without_the_redraw_greys_are_lost() {
 /// Not only in the end: the ink is there while someone writes, long before the redraw.
 #[test]
 fn ink_shows_at_once() {
-    for (app, name) in [(App::plain(), "black"), (App::excalidraw(), "dark grey"), (App::plain().shade(100), "grey")] {
+    for (app, name) in [(App::plain(), "black"), (App::dark_grey(), "dark grey"), (App::plain().shade(100), "grey")] {
         let g = Scene::new(app).pen(Stroke::scribble(at(300, 900), at(1500, 900))).glass_after_lift(260.0);
         assert!(g.missing * 5 < g.ink, "{name}: {} of {} pixels of ink do not show yet", g.missing, g.ink);
     }
@@ -49,13 +49,13 @@ fn every_shade_comes_out() {
 #[test]
 fn complete_whenever_the_driver_copies() {
     for part in [0.0, 0.25, 0.5, 0.75, 1.0] {
-        Scene::new(App::excalidraw()).named(&format!("copy at {part}")).copy_at(part).pen(Stroke::scribble(at(300, 1200), at(1500, 1200))).run().expect().complete().no_flash();
+        Scene::new(App::dark_grey()).named(&format!("copy at {part}")).copy_at(part).pen(Stroke::scribble(at(300, 1200), at(1500, 1200))).run().expect().complete().no_flash();
     }
 }
 
 #[test]
 fn the_redraw_waits_for_the_pen_to_be_away() {
-    let mut s = Scene::new(App::excalidraw());
+    let mut s = Scene::new(App::dark_grey());
     for k in 0..5 { s = s.pen(Stroke::line(at(300, 400 + 150 * k), at(900, 400 + 150 * k))).wait_ms(900); }
     let run = s.run();
     let last = run.pen.last().unwrap().t;
@@ -66,7 +66,7 @@ fn the_redraw_waits_for_the_pen_to_be_away() {
 /// What is taken to white gets its greys back soon.
 #[test]
 fn white_is_short() {
-    let run = Scene::new(App::excalidraw()).pen(Stroke::line(at(300, 500), at(1500, 1900))).run();
+    let run = Scene::new(App::dark_grey()).pen(Stroke::line(at(300, 500), at(1500, 1900))).run();
     let t = |why| run.updates().iter().filter(|u| u.why == why).map(|u| u.call).fold(f64::NAN, f64::max);
     assert!(t(Why::Greys) - t(Why::White) < 0.4, "{:.0} ms", (t(Why::Greys) - t(Why::White)) * 1000.0);
 }
@@ -86,18 +86,18 @@ fn a_page_dragged_by_the_pen_is_left_to_the_ordinary_path() {
 }
 
 #[test]
-fn a_dot_shows() { Scene::new(App::excalidraw()).pen(Stroke::dot(at(930, 1240))).run().expect().complete().all_pen_sent(); }
+fn a_dot_shows() { Scene::new(App::dark_grey()).pen(Stroke::dot(at(930, 1240))).run().expect().complete().all_pen_sent(); }
 
 #[test]
 fn the_edges_of_the_page() {
-    Scene::new(App::excalidraw()).named("edges").pen(Stroke::through(&[at(0, 0), at(1859, 0), at(1859, 2479), at(0, 2479), at(0, 0)]).over_ms(1500)).run().expect().complete();
+    Scene::new(App::dark_grey()).named("edges").pen(Stroke::through(&[at(0, 0), at(1859, 0), at(1859, 2479), at(0, 2479), at(0, 0)]).over_ms(1500)).run().expect().complete();
 }
 
 /// Same story, same updates, whatever ran before: the engine starts afresh each time.
 #[test]
 fn a_run_is_repeatable() {
     let one = |r: Run| serde_json::to_string(r.updates()).unwrap();
-    let story = || Scene::new(App::excalidraw()).pen(Stroke::scribble(at(300, 900), at(1500, 900))).run();
+    let story = || Scene::new(App::dark_grey()).pen(Stroke::scribble(at(300, 900), at(1500, 900))).run();
     let first = one(story());
     Scene::new(App::plain().tool(Tool::Rectangle)).engine_held_ms(200).pen(Stroke::line(at(100, 100), at(1700, 2300))).run();
     assert_eq!(first, one(story()));

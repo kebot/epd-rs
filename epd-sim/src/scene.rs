@@ -36,17 +36,24 @@ pub struct App {
     pub delay_ms: f64,
     /// Between two pictures while drawing, ms.
     pub picture_ms: f64,
+    /// Pictures lag by up to this much more than `delay_ms`, now more, now less: a browser under load.
+    pub swing_ms: f64,
+    /// Of every other stroke the end shows only this long after the lift; 0: with the rest.
+    pub tail_ms: f64,
     /// Our own notes app: the engine draws the ink, the app adds the finished stroke after the lift.
     pub notes: bool,
 }
 impl Default for App { fn default() -> App { App::plain() } }
 impl App {
     /// An ordinary Android drawing app.
-    pub fn plain() -> App { App { tool: Tool::Ink, shade: 0, width: 5, delay_ms: 34.0, picture_ms: 13.0, notes: false } }
+    pub fn plain() -> App { App { tool: Tool::Ink, shade: 0, width: 5, delay_ms: 34.0, picture_ms: 13.0, swing_ms: 0.0, tail_ms: 0.0, notes: false } }
     /// Google's Ink API: quicker.
     pub fn ink_api() -> App { App { delay_ms: 8.0, ..App::plain() } }
-    /// Excalidraw in the browser: its ink is a dark grey, not black.
-    pub fn excalidraw() -> App { App { shade: 30, ..App::plain() } }
+    /// A quick app whose ink is a dark grey, not black.
+    pub fn dark_grey() -> App { App { shade: 30, ..App::plain() } }
+    /// Excalidraw in the browser: dark grey, and its ink comes 0.11 to 0.27 s after the pen, in bursts, the end of a stroke often
+    /// 0.3 s after the lift (4 runs of 7 strokes, 2026-12-27; `recordings/excalidraw-*`).
+    pub fn excalidraw() -> App { App { width: 4, delay_ms: 110.0, swing_ms: 160.0, picture_ms: 27.0, tail_ms: 320.0, ..App::dark_grey() } }
     /// BookedOS Notes: the engine draws the ink under the pen, the app the finished stroke `delay_ms` after the lift.
     pub fn notes() -> App { App { notes: true, width: 3, delay_ms: 60.0, ..App::plain() } }
     pub fn shade(self, shade: u8) -> App { App { shade, ..self } }
@@ -86,6 +93,14 @@ pub struct Scene { pub name: String, app: App, page: Vec<Op>, acts: Vec<Act>, co
 
 const SAMPLE_S: f64 = 0.0031; // the pen's own pace
 const START: f64 = 1.1;
+/// How much of `swing_ms` one picture after another lags.
+const SWING: [f64; 8] = [0.6, 0.9, 0.5, 0.3, 0.7, 1.0, 0.4, 0.2];
+
+/// A story in times: what the pen does, what the app shows, when the engine is held up.
+#[derive(Default)]
+struct Story { pen: Vec<Sample>, flips: Vec<Flip>, stalls: Vec<(f64, f64)>, end: f64,
+    /// Which pen samples each picture was the first to hold: up to this one, in the picture of this time.
+    held: Vec<(f64, f64)> }
 
 impl Scene {
     pub fn new(app: App) -> Scene { Scene { name: "scene".into(), app, page: vec![], acts: vec![], conf: vec![], copy_at: 1.0, celsius: 30, given: None, kind: engine::Kind::from_env() } }
@@ -121,10 +136,10 @@ impl Scene {
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         out.into()
     }
-    fn build(&self) -> (Vec<Sample>, Vec<Flip>, Vec<(f64, f64)>, f64) { self.build_with(&mut |_, _| {}) }
-    fn build_with(&self, signal: &mut dyn FnMut(f64, Signal)) -> (Vec<Sample>, Vec<Flip>, Vec<(f64, f64)>, f64) {
-        if let Some((pen, flips)) = &self.given { let end = pen.last().map_or(START, |s| s.t) + 3.0; return (pen.clone(), flips.clone(), vec![], end); }
-        let (mut t, mut pen, mut flips, mut stalls, mut hold) = (START, vec![], vec![], vec![], None);
+    fn build(&self) -> Story { self.build_with(&mut |_, _| {}) }
+    fn build_with(&self, signal: &mut dyn FnMut(f64, Signal)) -> Story {
+        if let Some((pen, flips)) = &self.given { let end = pen.last().map_or(START, |s| s.t) + 3.0; return Story { pen: pen.clone(), flips: flips.clone(), end, ..Story::default() }; }
+        let (mut t, mut pen, mut flips, mut stalls, mut held, mut hold, mut strokes) = (START, vec![], vec![], vec![], vec![], None, 0);
         for act in &self.acts {
             match act {
                 Act::Wait(ms) => t += ms / 1000.0,
@@ -158,19 +173,28 @@ impl Scene {
                     let p = drawn[n].1;
                     pen.push(Sample { t, kind: Pen::Up, x: p.0, y: p.1 });
                     pen.push(Sample { t: t + 0.05, kind: Pen::Away, x: p.0, y: p.1 });
-                    self.answer(&drawn, &mut flips);
+                    self.answer(&drawn, strokes % 2 == 0, &mut flips, &mut held);
+                    if self.app.notes && self.kind == engine::Kind::Rust {   // Notes says which box its finished stroke is in
+                        let (xs, ys) = (drawn.iter().map(|d| d.1 .0), drawn.iter().map(|d| d.1 .1));
+                        let (l, r, a, b) = (xs.clone().min().unwrap() - 12, xs.max().unwrap() + 12, ys.clone().min().unwrap() - 12, ys.max().unwrap() + 12);
+                        signal(flips.last().unwrap().t + 0.005, Signal::Dry(epd_hal::Rect { x: l.max(0) as u32, y: a.max(0) as u32, w: (r - l.max(0)) as u32, h: (b - a.max(0)) as u32 }.clip().unwrap()));
+                    }
+                    strokes += 1;
                     t += 0.06;
                 }
             }
         }
         flips.sort_by(|a, b| a.t.total_cmp(&b.t));
         flips.dedup_by(|b, a| b.t - a.t < 0.005 && { a.ops.append(&mut b.ops); true });   // one picture of the compositor holds both
-        (pen, flips, stalls, t)
+        Story { pen, flips, stalls, end: t, held }
     }
     /// The app's pictures of one stroke.
-    fn answer(&self, drawn: &[(f64, At)], flips: &mut Vec<Flip>) {
+    fn answer(&self, drawn: &[(f64, At)], late_end: bool, flips: &mut Vec<Flip>, held: &mut Vec<(f64, f64)>) {
         let (App { tool, shade, width, .. }, pace) = (self.app.clone(), self.app.picture_ms.max(1.0) / 1000.0);
-        let (mut done, mut t) = (0, drawn[0].0 + self.app.delay_ms / 1000.0);
+        let (mut done, mut t, mut pictures) = (0, drawn[0].0 + self.app.delay_ms / 1000.0, 0);
+        let lift = drawn.last().unwrap().0;
+        // the end that comes late: the last seventh
+        let late = if late_end && self.app.tail_ms > 0.0 { drawn.len() - drawn.len().div_ceil(7) } else { drawn.len() };
         if self.app.notes {   // the whole stroke at once, after the lift
             let ops = (0..drawn.len()).map(|i| Op::Line { a: drawn[i.max(1) - 1].1, b: drawn[i].1, width, shade }).collect();
             flips.push(Flip { t: drawn.last().unwrap().0 + self.app.delay_ms / 1000.0, ops });
@@ -178,7 +202,10 @@ impl Scene {
         }
         let edges = |a: At, b: At, shade: u8| { let c = [(a.0, a.1), (b.0, a.1), (b.0, b.1), (a.0, b.1), (a.0, a.1)]; c.windows(2).map(|w| Op::Line { a: w[0], b: w[1], width, shade }).collect::<Vec<_>>() };
         while done < drawn.len() {
-            let upto = drawn.iter().rposition(|d| d.0 <= t - self.app.delay_ms / 1000.0 + 1e-9).unwrap() + 1;
+            let lag = (self.app.delay_ms + self.app.swing_ms * SWING[pictures % SWING.len()]) / 1000.0;
+            pictures += 1;
+            let mut upto = drawn.iter().rposition(|d| d.0 <= t - lag + 1e-9).map_or(0, |i| i + 1);
+            if t < lift + self.app.tail_ms / 1000.0 { upto = upto.min(late); }
             if upto > done {
                 let ops = match tool {
                     Tool::Ink => (done.max(1) - 1..upto).map(|i| Op::Line { a: drawn[i.max(1) - 1].1, b: drawn[i].1, width, shade }).collect(),
@@ -186,6 +213,7 @@ impl Scene {
                     Tool::Scroll => vec![Op::Scroll { by: drawn[upto - 1].1 .0 - drawn[done.max(1) - 1].1 .0 }],
                 };
                 flips.push(Flip { t, ops });
+                held.push((drawn[upto - 1].0, t));
                 done = upto;
             }
             t += pace;
@@ -196,14 +224,14 @@ impl Scene {
     pub fn run(&self) -> Run { self.run_seen(&[], &mut |_| {}).unwrap_or_else(|e| panic!("{}: {e}", self.name)) }
     /// The glass this long after the pen's last lift: what someone sees before any clean-up. Ink of the page in `ink`.
     pub fn glass_after_lift(&self, ms: f64) -> crate::report::Glass {
-        let lift = self.build().0.iter().rev().find(|s| s.kind == Pen::Up).expect("no stroke in this scene").t;
+        let lift = self.build().pen.iter().rev().find(|s| s.kind == Pen::Up).expect("no stroke in this scene").t;
         let mut g = None;
         self.run_seen(&[(lift - START) * 1000.0 + ms], &mut |w| g = Some(crate::report::glass(w))).unwrap_or_else(|e| panic!("{}: {e}", self.name));
         g.unwrap()
     }
     /// As `run`, and `look` sees the tablet at each of the moments `stops` (ms from the start).
     pub fn run_seen(&self, stops: &[f64], look: &mut dyn FnMut(&World)) -> Result<Run, String> {
-        let (pen, flips, stalls, last) = self.build();
+        let Story { pen, flips, stalls, end: last, held } = self.build();
         let mut w = World::new(&self.page, flips, pen.clone());
         w.signals = self.signals();
         if self.kind == engine::Kind::C && !w.signals.is_empty() { return Err("fingers and signals are for the Rust engine".into()); }
@@ -211,25 +239,30 @@ impl Scene {
         let end = last + if self.given.is_some() { 0.0 } else { 3.0 };
         let stops: Vec<f64> = stops.iter().map(|ms| START + ms / 1000.0).collect();
         let counters = engine::run(self.kind, &mut w, &self.conf, end, &stops, look)?;
-        Ok(Run { name: self.name.clone(), pen, app_delay: self.given.is_none().then_some(self.app.delay_ms / 1000.0), counters, world: w })
+        Ok(Run { name: self.name.clone(), pen, held, counters, world: w })
     }
 }
 
 /// What came of it.
-pub struct Run { pub name: String, pub pen: Vec<Sample>, app_delay: Option<f64>, pub counters: Vec<(&'static str, i64)>, pub world: World }
+pub struct Run { pub name: String, pub pen: Vec<Sample>, held: Vec<(f64, f64)>, pub counters: Vec<(&'static str, i64)>, pub world: World }
 
 impl Run {
     pub fn updates(&self) -> &[Update] { &self.world.panel.updates }
     pub fn counter(&self, name: &str) -> i64 { self.counters.iter().find(|c| c.0 == name).unwrap_or_else(|| panic!("no counter {name:?}; there are {:?}", engine::COUNTERS)).1 }
     /// Milliseconds from the start of the story.
     pub fn ms(t: f64) -> f64 { (t - START) * 1000.0 }
+    /// Of each pen sample's ink, seconds from the picture that first held it to the return of its update; None: never sent.
+    pub fn waits(&self) -> Vec<Option<f64>> {
+        let samples = self.pen.iter().filter(|s| matches!(s.kind, Pen::Down | Pen::Move));
+        self.delays(None).into_iter().zip(samples).map(|(d, s)| Some(s.t + d? - self.held.iter().find(|h| h.0 >= s.t - 1e-6)?.1)).collect()
+    }
     /// For each pen sample, seconds until the return of an update call that can hold its ink, which is when the tablet's own
     /// log (send_trace) notes it; None: there was none.
-    /// `held` says when the app's picture first held a sample; without it the app's delay is used.
+    /// `held` says when the app's picture first held a sample; without it the story knows.
     pub fn delays(&self, held: Option<&dyn Fn(f64) -> Option<f64>>) -> Vec<Option<f64>> {
         self.pen.iter().filter(|s| matches!(s.kind, Pen::Down | Pen::Move)).map(|s| {
             if self.world.notes { return self.updates().iter().find(|u| u.back >= s.t + 0.001 && u.at.has(s.x as usize, s.y as usize)).map(|u| u.back - s.t); }   // as the tablet's own log is read
-            let ready = match held { Some(f) => f(s.t)?, None => { let d = s.t + self.app_delay.unwrap_or(0.0) - 1e-6; *self.world.shown.iter().find(|v| **v >= d)? } };
+            let ready = match held { Some(f) => f(s.t)?, None => { let d = self.held.iter().find(|h| h.0 >= s.t - 1e-6)?.1 - 1e-6; *self.world.shown.iter().find(|v| **v >= d)? } };
             self.updates().iter().find(|u| u.copied >= ready && u.at.has(s.x as usize, s.y as usize)).map(|u| u.back - s.t)
         }).collect()
     }

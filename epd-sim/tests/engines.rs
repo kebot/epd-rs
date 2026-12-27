@@ -11,7 +11,7 @@ impl Dice {
 
 fn story(seed: u64) -> Scene {
     let mut d = Dice(seed * 7919 + 1);
-    let mut app = [App::excalidraw(), App::plain(), App::ink_api(), App::notes()][d.below(4) as usize].clone();
+    let mut app = [App::dark_grey(), App::plain(), App::ink_api(), App::notes(), App::excalidraw()][d.below(5) as usize].clone();
     if !app.notes && d.below(4) == 0 { app = app.tool(Tool::Rectangle); }
     if d.below(3) == 0 { app.delay_ms = 5.0 + d.below(120) as f64; }
     let notes = app.notes;

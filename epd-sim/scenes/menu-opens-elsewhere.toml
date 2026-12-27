@@ -1,5 +1,5 @@
 about = "A tap opens a light grey menu far from the pen."
-app = "excalidraw"
+app = "dark_grey"
 
 [[do]]
 dot = { at = [900, 2300] }

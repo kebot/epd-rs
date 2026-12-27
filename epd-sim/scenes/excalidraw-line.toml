@@ -1,5 +1,5 @@
 about = "Grey ink sent fast was counted as drawn and never came out (Excalidraw, 2026-12-26)."
-app = "excalidraw"
+app = "dark_grey"
 
 [[do]]
 stroke = { through = [[400, 700], [1300, 1500]], ms = 700 }

@@ -4,8 +4,9 @@
 use epd_engine::ask::Ask;
 use epd_sim::{at, engine::{Kind, Signal}, panel::Why, report::glass, scene::{to_panel, At}, App, Run, Scene, Stroke};
 
-fn page() -> Scene {
-    let mut s = Scene::new(App::plain()).engine(Kind::Rust);
+fn page() -> Scene { page_in(App::plain()) }
+fn page_in(app: App) -> Scene {
+    let mut s = Scene::new(app).engine(Kind::Rust);
     for i in 0..30 { s = s.page(at(100, 100 + i * 80), at(400 + i * 37 % 1300, 140 + i * 80), if i % 5 == 0 { 128 } else { 0 }); }
     s
 }
@@ -162,8 +163,8 @@ fn whatever_happens_the_screen_ends_complete() {
 fn chance(seed: u64) -> Option<String> {
         let mut x = seed * 7919 + 3;
         let mut dice = |n: i32| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((x >> 33) % n as u64) as i32 };
-        let mut s = page().named(&format!("chance {seed}"));
-        let mut cleans = false;
+        let mut s = page_in(if seed % 3 == 1 && !ONCE_WRONG.contains(&seed) { App::excalidraw() } else { App::plain() }).named(&format!("chance {seed}"));
+        let (mut cleans, mut asks) = (false, false);
         for _ in 0..3 + dice(6) {
             let (a, b) = (at(dice(1500), dice(2100)), at(200 + dice(1600), 200 + dice(2200)));
             s = match dice(11) {
@@ -174,7 +175,7 @@ fn chance(seed: u64) -> Option<String> {
                 4 => { cleans = true; s.signal(Signal::CleanAsked) }
                 5 => s.signal(Signal::Typing(dice(2) == 0)),
                 6 => s.pen(Stroke::line(a, b).over_ms(200 + dice(500) as u32)),
-                7 => s.signal(Signal::Ask(Ask { at: boxed(a, b), full: dice(2) == 0, picture: None, ready: false, gentle: false })).wait_ms(dice(100) as u32).app_paints(a, b, dice(255) as u8),
+                7 => { asks = true; s.signal(Signal::Ask(Ask { at: boxed(a, b), full: dice(2) == 0, picture: None, ready: false, gentle: false })).wait_ms(dice(100) as u32).app_paints(a, b, dice(255) as u8) }
                 8 => { cleans = true; s.signal(Signal::Display(false)).wait_ms(dice(2500) as u32).signal(Signal::Display(true)).wait_ms(30) }
                 9 => s.engine_held_ms(dice(300) as u32),
                 _ => s.app_paints(a, b, dice(255) as u8),
@@ -183,6 +184,7 @@ fn chance(seed: u64) -> Option<String> {
         s = s.signal(Signal::Typing(false));   // two seconds after the last key
         let r = s.run();
         let g = glass(&r.world);
-        let flash = !cleans && r.updates().iter().any(|u| u.full && u.at.w * u.at.h > 2480 * 1860 / 4);
+        // every full update flashes the whole panel, however small its box
+        let flash = r.updates().iter().any(|u| u.full && !(if u.why == Why::Asked { asks } else { cleans }));
         (g.missing + g.leftover + g.off_shade > 0 || flash).then(|| format!("{seed}: {} missing, {} left over, {} off shade {:?}{} {:?}", g.missing, g.leftover, g.off_shade, g.places.first(), if flash { " FLASH" } else { "" }, whys(&r)))
 }

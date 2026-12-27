@@ -20,7 +20,7 @@ tablet, 1860 across and 2480 down.
 ```rust
 use epd_sim::{at, App, Scene, Stroke};
 
-Scene::new(App::excalidraw())                     // or plain(), ink_api(), notes(); .shade(100), .tool(Tool::Rectangle)
+Scene::new(App::dark_grey())                      // or plain(), ink_api(), excalidraw(), notes(); .shade(100), .tool(Tool::Rectangle)
     .named("my first test")
     .pen(Stroke::line(at(300, 500), at(1500, 1900)).over_ms(700))
     .wait_ms(300)
@@ -36,7 +36,7 @@ Or without Rust, as a file in `scenes/`; `cargo test` picks it up by itself:
 
 ```toml
 about = "What this guards against."
-app = "excalidraw"          # plain, ink_api, notes; also: tool, shade, delay_ms, celsius, set = { go103_flight_ms = 30 }
+app = "excalidraw"          # plain, ink_api, dark_grey, notes; also: tool, shade, delay_ms, celsius, set = { go103_flight_ms = 30 }
 
 [[do]]
 stroke = { through = [[300, 500], [1500, 1900]], ms = 700 }
