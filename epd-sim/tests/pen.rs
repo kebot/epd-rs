@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The pen in apps that draw their own ink, on the engine's real code. A new test starts as a copy of the first one.
-use epd_sim::{at, engine::Kind, panel::Why, scene::Tool, App, Run, Scene, Stroke};
+use epd_sim::{at, engine::{Kind, Pen}, panel::Why, scene::{to_panel, Tool}, App, Run, Scene, Stroke};
 
 #[test]
 fn a_grey_stroke_is_complete() {
@@ -39,6 +39,14 @@ fn ink_shows_at_once() {
         let g = Scene::new(app).pen(Stroke::scribble(at(300, 900), at(1500, 900))).glass_after_lift(260.0);
         assert!(g.missing * 5 < g.ink, "{name}: {} of {} pixels of ink do not show yet", g.missing, g.ink);
     }
+}
+
+/// A shape's edges come while it is drawn, though the app draws them far from the pen.
+#[test]
+fn a_shapes_far_edge_is_sent_before_the_lift() {
+    let run = Scene::new(App::dark_grey().tool(Tool::Rectangle)).pen(Stroke::line(at(300, 700), at(1500, 1900))).run();
+    let (edge, lift) = (to_panel(at(300, 1300)), run.pen.iter().find(|s| s.kind == Pen::Up).unwrap().t);
+    assert!(run.updates().iter().any(|u| u.why == Why::Pen && u.back < lift && u.at.has(edge.0 as usize, edge.1 as usize)));
 }
 
 /// Without the pen path the ink waits for the page to be at rest.
