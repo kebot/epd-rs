@@ -134,7 +134,7 @@ impl<'a> Picture<'a> {
     pub fn set(&mut self, x: u32, y: u32, shade: u8) { let i = self.index(x, y); self.bytes[i..i + 3].fill(shade); }
     /// A box's pixels, to put back later.
     pub fn copy(&self, at: Rect) -> Vec<u8> {
-        (at.y..at.y + at.h).flat_map(|y| { let i = self.index(at.x, y); &self.bytes[i..i + at.w as usize * 4] }).copied().collect()
+        (at.y..at.y + at.h).map(|y| self.row(at.x, y, at.w)).collect::<Vec<_>>().concat()
     }
     pub fn put(&mut self, at: Rect, pixels: &[u8]) {
         for (y, row) in (at.y..at.y + at.h).zip(pixels.chunks_exact(at.w as usize * 4)) { let i = self.index(at.x, y); self.bytes[i..i + row.len()].copy_from_slice(row); }

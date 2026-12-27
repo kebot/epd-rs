@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The engine: one `pass` for each turn of the daemon's loop.
-use crate::{area::{around, Region, BLOCKS_Y}, ask::{big, drives_all, Ask, Asks}, asleep::{Screen, Step}, follow::Follow, host::{change, send_prepared, undo, BufferId, Host, Sent, Why}, ink::{Brush, Ink, SUB}, pen::{Digitizer, Do, Pen}, redraw::{Done, Quiet, Redraw}, refresh::{Due, Now, Refresh, Style}, tiles::{Mark, Tiles}, touch::Touch, watch::{Changed, Watch}};
+use crate::{area::{around, Region, BLOCKS_Y}, ask::{big, drives_all, Ask, Asks}, asleep::{Screen, Step}, follow::Follow, host::{change, change_shown, send_prepared, undo, BufferId, Host, Sent, Why}, ink::{Brush, Ink, SUB}, pen::{Digitizer, Do, Pen}, redraw::{Done, Quiet, Redraw}, refresh::{Due, Now, Refresh, Style}, tiles::{Mark, Tiles}, touch::Touch, watch::{Changed, Watch}};
 use epd_hal::{Mode, Picture, Rect, Request, Wave, H, W};
 
 /// Settings, under the names epd.conf has.
@@ -181,7 +181,7 @@ impl Engine {
         };
         let t = host.now();
         let taken = if request.wave == Wave::Fast {
-            let sent = send_prepared(host, request, why, &mut |p| black_white(request.at, p));
+            let sent = send_prepared(host, request, why, &mut |piece, p| black_white(piece, p));
             if sent == Sent::Swapped { self.refresh.unsure.add(request.at); }
             sent != Sent::Refused
         } else { host.send(request, why) };
@@ -199,7 +199,7 @@ impl Engine {
         if t - self.pen.up_at > DRY_S { if let Some(at) = self.dry.take() { self.asks.add(Ask { at, full: false, picture: None, ready: false, gentle: true }, t); } }
         let Some(a) = self.asks.due(t, self.refresh.last_picture()) else { return };
         if let (Some(grey), Some(buffer)) = (&a.picture, host.on_screen()) {
-            if grey.len() == (a.at.w * a.at.h) as usize { host.edit(buffer, a.at, &mut |p| paint(p, a.at, grey)); }
+            if grey.len() == (a.at.w * a.at.h) as usize { change_shown(host, buffer, a.at, &mut |piece, p| paint(p, piece, &grey[((piece.y - a.at.y) * a.at.w) as usize..][..(piece.w * piece.h) as usize])); }
         }
         let (full, whole) = (drives_all(&a, self.refresh.ghost.get()), big(a.at, 9, 10));
         // Before the send: a picture that comes up during it is new. What changed outside the box is still to be drawn.
@@ -227,7 +227,7 @@ impl Engine {
                 let sent = host.sleep_picture().filter(|g| g.len() == (W * H) as usize).is_some_and(|g| {
                     // the kernel copies the buffer Android showed last, and with the display off nobody says which: into all
                     let mut kept = vec![];
-                    for b in host.buffers() { if let Some(old) = change(host, b, Rect::ALL, &mut |p| paint(p, Rect::ALL, &g)) { kept.push((b, old)); } }
+                    for b in host.buffers() { if let Some(old) = change(host, b, Rect::ALL, &mut |piece, p| paint(p, piece, &g[(piece.y * W) as usize..][..(W * piece.h) as usize])) { kept.push((b, old)); } }
                     let sent = !kept.is_empty() && host.send(Request { mode: Mode::Full, ..Request::quality(Rect::ALL) }, Why::Sleep);
                     for (b, old) in kept { undo(host, b, Rect::ALL, &old); }
                     sent
@@ -291,7 +291,7 @@ impl Engine {
             let mut swapped = false;
             let taken = if run.ink { self.stamp(host, request.at); host.send(request, Why::Pen) }
                 else if quick {
-                    let sent = send_prepared(host, request, Why::Pen, &mut |p| black_white(request.at, p));
+                    let sent = send_prepared(host, request, Why::Pen, &mut |piece, p| black_white(piece, p));
                     swapped = sent == Sent::Swapped;
                     sent != Sent::Refused
                 }

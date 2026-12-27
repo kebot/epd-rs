@@ -91,7 +91,7 @@ impl World {
     /// The app's own picture there: what the glass ought to show.
     pub fn luma(&self, x: usize, y: usize) -> u8 { self.picture[(y * W + x) * 4 + 1] }
     pub fn picture_id(&self) -> u32 { self.id }
-    fn next_event(&self) -> f64 {
+    pub(crate) fn next_event(&self) -> f64 {
         let f = self.flips.get(self.next_flip).map_or(f64::MAX, |f| f.t);
         let f = self.signals.front().map_or(f, |s| s.0.min(f));
         self.pen.get(self.next_pen).map_or(f, |p| p.t.min(f))

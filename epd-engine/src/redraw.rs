@@ -39,7 +39,7 @@ impl Redraw {
         if !tiles.any_fast() || !quiet.enough(wait_ms) { return vec![]; }
         for c in tiles.fast_boxes() {
             let at = c.pixels(TILE);
-            match send_prepared(host, Request::fast(at), Why::White, &mut |p| tiles.whiten(at, p)) {
+            match send_prepared(host, Request::fast(at), Why::White, &mut |piece, p| tiles.whiten(piece, p)) {
                 Sent::Taken => { self.owed.push(at); self.white_at = host.now(); self.boxes += 1; tiles.redrawn(c); }
                 Sent::Swapped => { self.swaps += 1; did.push(Done::Swapped(at)); }
                 Sent::Refused => {}

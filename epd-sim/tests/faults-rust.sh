@@ -82,6 +82,7 @@ fault clean-leaves-the-wait engine.rs 's/Due::Settle | Due::Clean) {/Due::Settle
 wait
 fault newer-picture-painted-over host.rs 's/if px\[3\] == OURS {/if true {/' &
 fault same-shade-not-noticed host.rs 's/untouched \&\& back == kept.ours/untouched/' &
+fault changed-in-one-go host.rs 's/const ROWS: u32 = 16;/const ROWS: u32 = 1860;/' &
 fault no-second-look engine.rs 's/const ROUND_S: f64 = 0.03;/const ROUND_S: f64 = 1e9;/' &
 wait
 [ ! -s "$tmp/bad" ] && echo "every fault was caught"

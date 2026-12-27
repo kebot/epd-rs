@@ -25,9 +25,21 @@ impl Host for World {
         self.advance(self.now + READ_S * (at.w * at.h) as f64 / (W * H) as f64);
         true
     }
+    /// As on the tablet: the change is made in the processor's cache and written out at the end, in whole lines of 64 bytes, over
+    /// whatever Android drew into the buffer since it was read.
     fn edit(&mut self, buffer: BufferId, at: Rect, f: &mut dyn FnMut(&mut Picture)) -> bool {
-        f(&mut Picture::new(&mut self.buffers[buffer as usize].px, W as usize * 4));
-        if at.w * at.h * 8 > W * H { self.advance(self.now + EDIT_S * (at.w * at.h) as f64 / (W * H) as f64); }   // a pen's small box: part of the measured call
+        let (b, row) = (buffer as usize, W as usize * 4);
+        let took = EDIT_S * (at.w * at.h) as f64 / (W * H) as f64;
+        if at.w * 8 <= W { f(&mut Picture::new(&mut self.buffers[b].px, row)); return true; }   // a pen's small box: its time is part of the measured call
+        // One row takes microseconds there. Here Android's picture comes all at once, and would always meet one of them.
+        if at.h == 1 || self.next_event() > self.now + took { f(&mut Picture::new(&mut self.buffers[b].px, row)); self.advance(self.now + took); return true; }
+        let read = self.buffers[b].px.clone();
+        let mut cache = read.clone();
+        f(&mut Picture::new(&mut cache, row));
+        self.advance(self.now + took);
+        for y in at.y as usize..(at.y + at.h) as usize {
+            for l in (y * row + at.x as usize * 4 & !63..y * row + (at.x + at.w) as usize * 4).step_by(64) { if cache[l..l + 64] != read[l..l + 64] { self.buffers[b].px[l..l + 64].copy_from_slice(&cache[l..l + 64]); } }
+        }
         true
     }
     fn send(&mut self, r: Request, why: Why) -> bool {
