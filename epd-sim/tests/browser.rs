@@ -23,14 +23,12 @@ fn ink_is_as_late_here_as_on_the_tablet() {
     for (name, there) in TABLET { let here = replay(Kind::C, name).1 .0; assert!((here - there).abs() <= 0.08, "{name}: {here:.2} here, {there} there"); }
 }
 #[test]
-#[ignore = "the engine does not follow late ink yet"]
 fn late_ink_goes_when_the_app_shows_it() {
     let all = TABLET.map(|(name, _)| { let (r, l) = replay(Kind::Rust, name); println!("{name}: {:.2} late, longest {:.0} ms, {} updates", l.0, l.1, r.updates().len()); assert!(r.updates().iter().all(|u| !u.full)); l });
     assert!(all.iter().all(|l| l.0 <= 0.05 && l.1 <= 150.0), "{all:.2?}");
 }
 /// Handwriting, long lines, dots, over ink that is there already.
 #[test]
-#[ignore = "the engine does not follow late ink yet"]
 fn strokes_of_all_kinds() {
     let write = |lag: App| {
         let mut s = Scene::new(lag).engine(Kind::Rust).page(at(200, 700), at(1700, 706), 0);

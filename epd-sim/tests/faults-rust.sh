@@ -34,7 +34,7 @@ fault lost-piece-not-sent engine.rs 's/from.or(missed).unwrap_or(at)/from.unwrap
 fault long-hold engine.rs 's/go103_flight_ms: 12/go103_flight_ms: 60/' &
 wait
 fault no-look-elsewhere follow.rs 's/tiles.mark_tile(tx, ty, Mark::App);/;/' &
-fault trail-too-short follow.rs 's/const HOT_S: f64 = 0.13/const HOT_S: f64 = 0.02/' &
+fault trail-too-short trail.rs 's/const WAIT_S: f64 = 1.0/const WAIT_S: f64 = 0.13/' &
 fault scroll-not-seen follow.rs 's/H as u64 \/ 5/H as u64 * 5/' &
 fault settle-never refresh.rs 's/if still >= quiet || at_last {/if false {/' &
 wait
@@ -59,5 +59,10 @@ fault asks-ignored engine.rs 's/^        self.answer(host);$//' &
 fault wake-paints-the-black asleep.rs 's/if dark { \*lit_at = None }/if false { *lit_at = None }/' &
 fault sleep-picture-stays engine.rs 's/for (b, old) in kept {/for (b, old) in kept.into_iter().take(0) {/' &
 fault cursor-costs refresh.rs 's/let skip = self.times >= 2/let skip = false/' &
+wait
+fault first-ink-taken-for-old trail.rs 's/(now == BLANK).then_some(BLANK)/Some(now)/' &
+fault swapped-ink-stays-lost engine.rs 's/if swapped {/if false {/' &
+fault trail-outlives-the-settle engine.rs 's/self.penned = false; self.follow.forget();/self.penned = false;/' &
+fault next-tile-stays-behind trail.rs 's/near(Cells::one(w.x, w.y), 1)/near(Cells::one(w.x, w.y), 0)/' &
 wait
 [ ! -s "$tmp/bad" ] && echo "every fault was caught"

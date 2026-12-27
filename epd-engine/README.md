@@ -10,6 +10,7 @@ everything outside is behind `host::Host` (clock, pen events, the buffer on the 
 | `pen` | kernel events to landings, points and lifts; makes up for events the kernel lost |
 | `ink` | the ink the engine draws itself in our own apps, with a short tail ahead of the pen |
 | `follow` | the pen in apps that draw their own ink |
+| `trail` | the tiles the pen passed, looked at with every picture until the app's ink is there |
 | `tiles` | which 32-pixel tiles go now, in how few sends |
 | `touch` | the finger: down, moving, a tap |
 | `refresh` | everything that is not ink: in greys once it is still, fast while it moves or keys are typed; clean, Quick Panel |

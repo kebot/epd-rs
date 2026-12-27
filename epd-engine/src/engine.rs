@@ -88,7 +88,7 @@ impl Engine {
     /// The picture on the screen counts as drawn.
     pub fn start(&mut self, host: &mut dyn Host) { self.known(host); }
     pub fn front(&mut self, front: Front) {
-        if front.app != self.front.app { self.asks.forget(); self.dry.take(); }
+        if front.app != self.front.app { self.asks.forget(); self.dry.take(); self.follow.forget(); }
         if self.front.pad.is_some() && front.pad.is_none() { self.ink.clear(); }
         self.front = front;
     }
@@ -106,12 +106,13 @@ impl Engine {
         if !self.screen.on() { self.sleeping(host, t, new_picture); return; }
         self.ink.lead_ms = self.config.predict_ms;
         self.read_pen(host, t);
+        self.follow.arrive(host);
         let fresh = self.follow.fresh(t) || (self.asked_fast && new_picture);
         if self.flush(host, t, fresh) > 0 && fresh { self.asked_fast = false; }
         if new_picture {
             self.refresh.picture(t, &self.now(t));
             if self.follows() {
-                self.follow.picture(t, &mut self.tiles);
+                self.follow.picture(t, host, &mut self.tiles);
                 self.flush(host, t, true);
                 let moved = self.pen.began.zip(self.pen.at).filter(|_| self.pen.down).map_or((0, 0), |(a, b)| ((b.0 - a.0) / SUB, (b.1 - a.1) / SUB));
                 self.follow.look(t, moved, host, &mut self.watch, &mut self.tiles, &mut self.refresh.owed);
@@ -172,7 +173,7 @@ impl Engine {
         let battery = host.battery();
         self.refresh.sent(due, request.at, t, host.now(), battery);
         self.copied(host, request.at);
-        if due == Due::Settle { self.penned = false; }
+        if due == Due::Settle { self.penned = false; self.follow.forget(); }   // ink that comes now is drawn as anything else is
         if due == Due::Clean { self.redraw.forget(&mut self.tiles); }
     }
     /// What the app in front asked for.
@@ -271,11 +272,17 @@ impl Engine {
         let mut sent = 0;
         for run in self.tiles.due(t, app, quick) {
             let request = Request::fast(run.rect());
+            let mut swapped = false;
             let taken = if run.ink { self.stamp(host, request.at); host.send(request, Why::Pen) }
-                else if quick { send_prepared(host, request, Why::Pen, &mut |p| black_white(request.at, p)) != Sent::Refused }
+                else if quick {
+                    let sent = send_prepared(host, request, Why::Pen, &mut |p| black_white(request.at, p));
+                    swapped = sent == Sent::Swapped;
+                    sent != Sent::Refused
+                }
                 else { host.send(request, Why::Pen) };
             if !taken { continue; }
             self.tiles.sent(&run, until, quick && !run.ink);
+            if swapped { self.follow.unsure(run.cells, &mut self.tiles); }
             self.refresh.fast(request.at);
             self.penned = true;
             self.sent_at = t;

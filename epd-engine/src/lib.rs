@@ -15,4 +15,5 @@ pub mod refresh;
 pub mod tiles;
 pub mod timing;
 pub mod touch;
+pub mod trail;
 pub mod watch;

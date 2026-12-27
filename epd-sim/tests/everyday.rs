@@ -61,6 +61,14 @@ fn a_tapped_row_does_not_hold_up_its_page() {
     assert!(whys(&r) == [Why::Settle] && times(&r)[0] < 500.0);
     complete(&r);
 }
+/// A pen's tap leaves nothing to wait for: the page is not held up as ink would be.
+#[test]
+fn a_page_long_after_a_pens_tap_is_drawn_at_once() {
+    let r = new_page(page().pen(Stroke::dot(at(900, 900))).wait_ms(900)).run();
+    let u = r.updates().iter().find(|u| u.why == Why::Settle && u.at.w > 1200).unwrap();
+    assert!(u.call - r.world.shown.last().unwrap() < 0.3, "{:.0} ms after the page", (u.call - r.world.shown.last().unwrap()) * 1000.0);
+    complete(&r);
+}
 #[test]
 fn a_blinking_cursor_rests() {
     let mut s = page();
