@@ -42,6 +42,18 @@ fn a_change_under_a_resting_finger_is_drawn() {
     assert_eq!(whys(&r), [Why::Settle]);
     complete(&r);
 }
+/// Three pictures while the engine looks and sends, then rest: the same buffer is on the screen again, and nothing else tells of them.
+#[test]
+fn three_pictures_during_one_turn_are_not_missed() {
+    for rest in (16..100).step_by(3) {
+        let mut s = page().named(&format!("rest {rest}")).app_paints(at(200, 300), at(1600, 900), 100).wait_ms(rest);
+        for i in 0..3 { s = s.app_paints(at(200, 1000 + i * 400), at(1600, 1300 + i * 400), 0).wait_ms(14); }
+        let r = s.run();
+        complete(&r);
+        let ms = (r.updates().last().unwrap().call - r.world.shown.last().unwrap()) * 1000.0;
+        assert!(ms < 700.0, "{}: drawn {ms:.0} ms after the last picture", r.name);
+    }
+}
 #[test]
 fn an_endless_animation_does_not_starve_the_screen() {
     let mut s = page();
@@ -96,7 +108,7 @@ fn typing_shows_while_keys_come() {
 fn the_quick_panel_is_up_at_once() {
     let r = page().signal(Signal::QuickPanel).wait_ms(60).app_paints(at(100, 0), at(1700, 1200), 230).app_paints(at(200, 100), at(900, 300), 0).run();
     assert_eq!(whys(&r), [Why::Live, Why::Settle]);
-    assert!(times(&r)[0] < 160.0 && r.updates()[1].at.w == 2480);
+    assert!(times(&r)[0] < 200.0 && r.updates()[1].at.w == 2480);
     complete(&r);
 }
 #[test]
@@ -159,7 +171,7 @@ fn a_finished_stroke_never_flashes() {
     complete(&r);
 }
 /// These found faults: a later picture copied than was compared, greys lost beside a stroke.
-const ONCE_WRONG: [u64; 18] = [388, 486, 526, 580, 749, 821, 832, 909, 1034, 1245, 1318, 1448, 1580, 1649, 1815, 1826, 1842, 1934];
+const ONCE_WRONG: [u64; 21] = [279, 281, 283, 388, 486, 526, 580, 749, 821, 832, 909, 1034, 1245, 1318, 1448, 1580, 1649, 1815, 1826, 1842, 1934];
 /// Anything in any order: the glass must end as the screen, without a full flash nobody asked for.
 #[test]
 fn whatever_happens_the_screen_ends_complete() {

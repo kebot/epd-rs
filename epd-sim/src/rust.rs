@@ -6,6 +6,8 @@ use epd_hal::{Mode, Picture, Rect, Request, H, W};
 
 /// Reading the whole picture on the tablet, seconds.
 const READ_S: f64 = 0.037;
+/// Changing the whole picture, or putting it back: turns with a fast update of 28 and 74 % of it took 109 and 169 ms.
+const EDIT_S: f64 = 0.09;
 
 impl Host for World {
     fn now(&self) -> f64 { self.now }
@@ -23,7 +25,11 @@ impl Host for World {
         self.advance(self.now + READ_S * (at.w * at.h) as f64 / (W * H) as f64);
         true
     }
-    fn edit(&mut self, buffer: BufferId, _: Rect, f: &mut dyn FnMut(&mut Picture)) -> bool { f(&mut Picture::new(&mut self.buffers[buffer as usize].px, W as usize * 4)); true }
+    fn edit(&mut self, buffer: BufferId, at: Rect, f: &mut dyn FnMut(&mut Picture)) -> bool {
+        f(&mut Picture::new(&mut self.buffers[buffer as usize].px, W as usize * 4));
+        if at.w * at.h * 8 > W * H { self.advance(self.now + EDIT_S * (at.w * at.h) as f64 / (W * H) as f64); }   // a pen's small box: part of the measured call
+        true
+    }
     fn send(&mut self, r: Request, why: Why) -> bool {
         let at = Box { x: r.at.x as usize, y: r.at.y as usize, w: r.at.w as usize, h: r.at.h as usize };
         self.update(at, r.wave as u8, r.mode == Mode::Full, match why { Why::Pen => Reason::Pen, Why::White => Reason::White, Why::Greys => Reason::Greys, Why::Settle => Reason::Settle, Why::Live => Reason::Live, Why::Clean => Reason::Clean, Why::Asked => Reason::Asked, Why::Sleep => Reason::Sleep })
@@ -39,7 +45,10 @@ pub fn run(w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look:
     let t = w.now;
     e.start(w);
     w.now = t;   // the first picture was seen before the scene began
-    turns(w, end, stops, look, &mut |w, new| {
+    // as on the tablet: a new picture is noticed by its buffer, and after three more the same buffer is back
+    let mut shown = w.front;
+    turns(w, end, stops, look, &mut |w, _| {
+        let new = std::mem::replace(&mut shown, w.front) != w.front;
         while let Some(s) = w.arrived.pop_front() {
             match s {
                 Signal::Touch(..) => unreachable!("these go to touches"),

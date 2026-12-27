@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The engine: one `pass` for each turn of the daemon's loop.
-use crate::{area::{around, Region, BLOCKS_Y}, ask::{big, drives_all, Ask, Asks}, asleep::{Screen, Step}, follow::Follow, host::{send_prepared, BufferId, Host, Sent, Why}, ink::{Brush, Ink, SUB}, pen::{Digitizer, Do, Pen}, redraw::{Done, Quiet, Redraw}, refresh::{Due, Now, Refresh, Style}, tiles::{Mark, Tiles}, touch::Touch, watch::{Changed, Watch}};
+use crate::{area::{around, Region, BLOCKS_Y}, ask::{big, drives_all, Ask, Asks}, asleep::{Screen, Step}, follow::Follow, host::{change, send_prepared, undo, BufferId, Host, Sent, Why}, ink::{Brush, Ink, SUB}, pen::{Digitizer, Do, Pen}, redraw::{Done, Quiet, Redraw}, refresh::{Due, Now, Refresh, Style}, tiles::{Mark, Tiles}, touch::Touch, watch::{Changed, Watch}};
 use epd_hal::{Mode, Picture, Rect, Request, Wave, H, W};
 
 /// Settings, under the names epd.conf has.
@@ -63,6 +63,8 @@ pub struct Engine {
     dry: Region,
     /// The buffer last compared.
     compared: Option<BufferId>,
+    /// When the last turn began, and whether all it did was to look at the screen and find nothing.
+    turn_at: f64, only_looked: bool,
 }
 
 fn paint(p: &mut Picture, at: Rect, grey: &[u8]) {
@@ -70,6 +72,9 @@ fn paint(p: &mut Picture, at: Rect, grey: &[u8]) {
 }
 /// A tapped row's shade belongs to the tap this long.
 const ROW_AFTER_TAP_S: f64 = 0.8;
+/// Android turns through three buffers, and a new picture is noticed by its buffer. After a turn longer than this, which is any
+/// that looked at the whole screen and sent something, the same one may be back with another picture in it.
+const ROUND_S: f64 = 0.03;
 /// Writing goes on after a shorter rest than this.
 const DRY_S: f64 = 0.3;
 
@@ -83,7 +88,7 @@ fn black_white(at: Rect, p: &mut Picture) {
 impl Engine {
     pub fn new(config: Config, digitizer: Digitizer) -> Engine {
         Engine { config, front: Front::default(), pen: Pen::new(digitizer), touch: Touch::default(), ink: Ink::new(), tiles: Tiles::new(), follow: Follow::new(), redraw: Redraw::default(), refresh: Refresh::new(), asks: Asks::default(), screen: Screen::On,
-            watch: Watch::new(), sent_at: 0.0, strokes_in: String::new(), inking: false, first: false, penned: false, asked_fast: false, dry: Region::default(), compared: None }
+            watch: Watch::new(), sent_at: 0.0, strokes_in: String::new(), inking: false, first: false, penned: false, asked_fast: false, dry: Region::default(), compared: None, turn_at: f64::MAX, only_looked: false }
     }
     /// The picture on the screen counts as drawn.
     pub fn start(&mut self, host: &mut dyn Host) { self.known(host); }
@@ -101,6 +106,9 @@ impl Engine {
     /// One turn. `new_picture`: Android has shown another picture since the last one.
     pub fn pass(&mut self, host: &mut dyn Host, new_picture: bool) {
         let t = host.now();
+        // not after a mere look: that takes long too, and would call for the next one for ever
+        if t - self.turn_at > ROUND_S && !std::mem::take(&mut self.only_looked) { self.refresh.look_again(t); }
+        self.turn_at = t;
         while let Some(e) = host.touch_event() { self.touch.event(e, t); }
         self.touch.gone(t);
         if !self.screen.on() { self.sleeping(host, t, new_picture); return; }
@@ -156,10 +164,10 @@ impl Engine {
             Due::Settle => {
                 if self.front.pad.is_some() { self.ink.clear(); }   // the app has drawn the strokes itself by now
                 let Some((found, sum)) = self.known(host) else { return };
-                let Some(at) = self.refresh.settle(t, &now, found, sum) else { return };
+                let Some(at) = self.refresh.settle(t, &now, found, sum) else { self.only_looked = found.is_none(); return };
                 (if self.front.style == Style::Speed { Request::fast(at) } else { Request::quality(at) }, Why::Settle)
             }
-            Due::Live => { let Some((found, _)) = self.known(host) else { return }; let Some(at) = self.refresh.live(found) else { return }; (Request::fast(at), Why::Live) }
+            Due::Live => { let Some((found, _)) = self.known(host) else { return }; let Some(at) = self.refresh.live(found) else { self.only_looked = true; return }; (Request::fast(at), Why::Live) }
             Due::Show => (Request::fast(Rect::ALL), Why::Live),
             Due::Clean => { self.known(host); (Request { mode: Mode::Full, ..Request::quality(Rect::ALL) }, Why::Clean) }
         };
@@ -211,9 +219,9 @@ impl Engine {
                 let sent = host.sleep_picture().filter(|g| g.len() == (W * H) as usize).is_some_and(|g| {
                     // the kernel copies the buffer Android showed last, and with the display off nobody says which: into all
                     let mut kept = vec![];
-                    for b in host.buffers() { let mut old = vec![]; if host.edit(b, Rect::ALL, &mut |p| { old = p.copy(Rect::ALL); paint(p, Rect::ALL, &g) }) { kept.push((b, old)); } }
+                    for b in host.buffers() { if let Some(old) = change(host, b, Rect::ALL, &mut |p| paint(p, Rect::ALL, &g)) { kept.push((b, old)); } }
                     let sent = !kept.is_empty() && host.send(Request { mode: Mode::Full, ..Request::quality(Rect::ALL) }, Why::Sleep);
-                    for (b, old) in kept { host.edit(b, Rect::ALL, &mut |p| p.put(Rect::ALL, &old)); }
+                    for (b, old) in kept { undo(host, b, Rect::ALL, &old); }
                     sent
                 });
                 self.screen.drawn(host.now(), if sent { before } else { None });
