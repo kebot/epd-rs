@@ -73,11 +73,12 @@ impl Tablet {
     /// The kernel's name of the buffer on the screen; None with the display off.
     pub fn showing(&mut self) -> Option<u32> { let i = self.on_screen().ok()?; Some(self.buffers[i].name) }
     pub fn held(&self) -> Vec<u32> { self.buffers.iter().map(|b| b.name).collect() }
-    /// The rows of a box, in step with what the graphics chip wrote and, after a change, with what the panel driver reads.
+    /// A box, in step with what the graphics chip wrote and, after a change, with what the panel driver reads.
     pub fn rows(&mut self, name: u32, at: Rect, change: bool, f: &mut dyn FnMut(&mut Picture)) -> bool {
         let Some(b) = self.buffers.iter_mut().find(|b| b.name == name) else { return false };
         let pitch = b.pitch;
-        b.map.part(at.y as usize * pitch..(at.y + at.h) as usize * pitch, change, |bytes| f(&mut Picture::new(bytes, pitch)));
+        let left = at.x as usize * 4;
+        b.map.part((at.y as usize..(at.y + at.h) as usize).map(|y| y * pitch + left..y * pitch + left + at.w as usize * 4), change, |bytes| f(&mut Picture::new(bytes, pitch)));
         true
     }
 }

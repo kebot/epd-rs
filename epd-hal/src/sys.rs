@@ -97,27 +97,28 @@ impl Map {
 impl Map {
     /// Only part of the bytes, for small boxes: the sync call above works on the whole buffer. The kernel's sync does nothing
     /// for these buffers as far as was seen (C engine, 2026-10-18), so the cache's own lines are written out and dropped here,
-    /// before a look (the graphics chip wrote past the cache) and after a change.
-    pub fn part(&mut self, bytes: std::ops::Range<usize>, change: bool, f: impl FnOnce(&mut [u8])) {
-        let bytes = bytes.start.min(self.len)..bytes.end.min(self.len);
-        let from = self.at.as_ptr() as usize;
-        flush(from + bytes.start, from + bytes.end);
+    /// before a look (the graphics chip wrote past the cache) and after a change. `pieces`: the bytes looked at or changed.
+    pub fn part(&mut self, pieces: impl Iterator<Item = std::ops::Range<usize>> + Clone, change: bool, f: impl FnOnce(&mut [u8])) {
+        let (from, len) = (self.at.as_ptr() as usize, self.len);
+        let flush_all = || flush(pieces.clone().map(|b| from + b.start.min(len)..from + b.end.min(len)));
+        flush_all();
         // SAFETY: as in `with`.
         f(unsafe { std::slice::from_raw_parts_mut(self.at.as_ptr(), self.len) });
-        if change { flush(from + bytes.start, from + bytes.end); }
+        if change { flush_all(); }
     }
 }
 #[cfg(target_arch = "aarch64")]
-fn flush(from: usize, to: usize) {
-    let mut a = from & !63;
+fn flush(pieces: impl Iterator<Item = std::ops::Range<usize>>) {
     // SAFETY: cleans and drops cache lines of our own mapping; no value changes. Android lets programs do this.
     unsafe {
-        while a < to { std::arch::asm!("dc civac, {}", in(reg) a, options(nostack, preserves_flags)); a += 64; }
+        for piece in pieces {
+            for line in (piece.start & !63..piece.end).step_by(64) { std::arch::asm!("dc civac, {}", in(reg) line, options(nostack, preserves_flags)); }
+        }
         std::arch::asm!("dsb sy", options(nostack, preserves_flags));
     }
 }
 #[cfg(not(target_arch = "aarch64"))]
-fn flush(_: usize, _: usize) {}
+fn flush(_: impl Iterator<Item = std::ops::Range<usize>>) {}
 impl Drop for Map {
     // SAFETY: our own mapping, unmapped once.
     fn drop(&mut self) { unsafe { libc::munmap(self.at.as_ptr().cast(), self.len); } }
