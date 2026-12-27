@@ -8,6 +8,9 @@ const VARS: &[&str] = &[
     "cfg_ink_min_ms", "plot_last_flush", "cfg_flight_ms", "cfg_go103_flight", "cfg_pen_eager", "pe_ring", "pe_at", "pe_look_at",
     "tile_pen_at", "pe_off", "pen_resyncs", "cfg_ink_threads", "plot_box_busy", "pe_fast", "plot_bw", "bw_save", "pe_lost_x", "pen_ev_at",
     "cfg_pen_idle_full", "pe_q", "TILE", "tile_ink", "tile_eager", "tile_until", "tile_pass2", "tile_pass2_spent",
+    // the ink of our own Notes: nib, stroke mask, the tail ahead of the pen
+    "#NIB_MAX", "#NIB_STRIDE", "#NIB_SUB", "#NIB_Q", "#PRED_MAX", "#PRED_REC", "struct pred_px", "nib_bits", "nib_built", "nib_cov", "nib_rint", "nib_cov_built",
+    "ink_mask", "mask_l", "cfg_mask_first", "cfg_predict_ms", "pred_on", "pred_cov", "pred_rec", "pred_draws", "pv_x4", "plot_seg_calls",
 ];
 /// Newer than some engine worth testing again: another version (EPD_ENGINE_C) may lack them, ours may not.
 const NEWER: &[&str] = &["plot_bw", "pe_fast", "pe_lost_x", "pen_ev_at", "cfg_pen_idle_full", "pe_q", "pe_white_send", "pen_idle_full_tick"];
@@ -15,6 +18,8 @@ const NEWER: &[&str] = &["plot_bw", "pe_fast", "pe_lost_x", "pen_ev_at", "cfg_pe
 const FUNCS: &[&str] = &[
     "tile_mark_box", "tile_mark", "bw_put", "bw_back", "plot_ioctl", "plot_flush", "pen_eager_ok", "pen_eager_note", "pen_eager_live",
     "pen_eager_frame", "pen_eager_look", "pen_tick", "pe_white_send", "pen_idle_full_tick",
+    "mask_ready", "stroke_box_add", "nib_build", "nib_q_for", "nib_cov_build", "plot_segment", "plot_segment_sub", "pred_reset", "pred_sample", "pred_retract", "pred_draw",
+    "plot_stamp", "ink_mask_clear",
 ];
 
 fn word(line: &str, name: &str) -> bool {
@@ -23,6 +28,8 @@ fn word(line: &str, name: &str) -> bool {
 }
 
 fn var(lines: &[&str], name: &str) -> Option<usize> {
+    if let Some(d) = name.strip_prefix('#') { return lines.iter().position(|l| l.strip_prefix("#define ").is_some_and(|r| r.starts_with(d) && !r[d.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_'))); }
+    if name.starts_with("struct ") { return lines.iter().position(|l| l.starts_with(&format!("{name} {{"))); }
     lines.iter().position(|l| {
         let code = l.split("/*").next().unwrap();
         l.starts_with("static ") && code.contains(';') && word(code, name) && !code.contains(&format!("{name}(")) && !code.split(['=', ';']).next().unwrap().contains(") {")
@@ -60,12 +67,14 @@ fn main() {
             state += &format!("#line {} \"{}\"\n{}\n", n + 1, src.display(), lines[n]);
         }
     }
+    let mut protos = String::new();
     for f in FUNCS {
         let (a, b) = match func(&lines, f) { Some(r) => r, None if other && NEWER.contains(f) => { state += &format!("#define NO_{f} 1\n"); continue } None => gone(f) };
+        protos += &format!("{};\n", lines[a].split('{').next().unwrap().trim_end());
         code += &format!("#line {} \"{}\"\n{}\n", a + 1, src.display(), lines[a..=b].join("\n"));
     }
     fs::write(out.join("engine_state.inc"), state).unwrap();
-    fs::write(out.join("engine_code.inc"), code).unwrap();
+    fs::write(out.join("engine_code.inc"), protos + &code).unwrap();
 
     let (obj, lib) = (out.join("engine.o"), out.join("libepdengine.a"));
     let _ = fs::remove_file(&lib);

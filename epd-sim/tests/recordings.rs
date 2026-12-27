@@ -7,6 +7,7 @@ use epd_sim::{recording::Recording, report::percentile};
 const TABLET: &[(&str, i32, f64, f64)] = &[
     ("plain", 60, 90.0, 120.0), ("plain", 30, 67.0, 96.0), ("plain", 12, 49.0, 75.0), ("plain", 0, 58.0, 84.0),
     ("ink", 60, 65.0, 126.0), ("ink", 30, 47.0, 94.0), ("ink", 12, 32.0, 89.0), ("ink", 0, 34.0, 77.0),
+    ("notes", 60, 39.8, 61.7), ("notes", 12, 9.2, 19.9),
 ];
 
 fn replay(app: &str, recorded: i32, hold: i32) -> (f64, f64) {
@@ -29,8 +30,8 @@ fn delays_are_the_tablets() {
 /// The question the simulator is for: what would another setting do? Strokes recorded at 60 ms, played at 12.
 #[test]
 fn a_shorter_hold_is_foretold() {
-    for app in ["plain", "ink"] {
+    for app in ["plain", "ink", "notes"] {
         let gain = replay(app, 60, 60).0 - replay(app, 60, 12).0;
-        assert!((15.0..=45.0).contains(&gain), "{app}: {gain:.0} ms quicker here; the tablet gained 41 (plain) and 33 (ink), its app's own pace changing too");
+        assert!((15.0..=45.0).contains(&gain), "{app}: {gain:.0} ms quicker here; the tablet gained 41 (plain), 33 (ink) and 31 (notes), the app's own pace changing too");
     }
 }

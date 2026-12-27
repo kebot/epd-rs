@@ -13,7 +13,7 @@ const HELP: &str = "epdctl: the Go 10.3's display engine on a simulated panel
   epdctl replay RECORDING                 strokes recorded on the tablet; only their timing is judged
   epdctl model                            what the simulator knows of the driver, and how surely
 
-  --set KEY=N     a setting of epd.conf for this run (go103_flight_ms, pen_idle_full_ms, pen_eager, ink_min_ms)
+  --set KEY=N     a setting of epd.conf for this run (go103_flight_ms, pen_idle_full_ms, pen_eager, ink_min_ms, predict_ms)
   --copy-at F     when in the call the driver copies the picture, 0 to 1 (default 1, the worst)
 
 Exit: 0 good, 1 a check failed, 2 wrong use. The same input always gives the same output.

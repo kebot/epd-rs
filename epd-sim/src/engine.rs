@@ -13,15 +13,20 @@ pub enum Pen { Near, Down, Move, Up, Away }
 #[derive(Clone, Copy, Debug)]
 pub struct Sample { pub t: f64, pub kind: Pen, pub x: i32, pub y: i32 }
 
-struct Buffer { px: Vec<u8>, applied: usize }
+/// What the plane shows. The compositor draws anew only what the app changed, so what the engine wrote elsewhere stays.
+struct Buffer { px: Vec<u8>, stale: Vec<Rect> }
 #[repr(C)]
 pub struct InputEvent { sec: i64, usec: i64, ty: u16, code: u16, value: i32 }
 
 const EVENTS: usize = 64; // the kernel's queue for one reader
 
 pub struct World {
-    pub now: f64, pub panel: Panel, pub copy_at: f64, buffers: Vec<Buffer>, front: usize, id: u32,
-    flips: Vec<Flip>, next_flip: usize, ops: Vec<Op>, pen: Vec<Sample>, next_pen: usize,
+    pub now: f64, pub panel: Panel, pub copy_at: f64,
+    /// Our own notes app is in front: the engine draws the ink.
+    pub notes: bool,
+    /// The app's picture as it means it, 4 bytes a pixel.
+    picture: Vec<u8>, buffers: Vec<Buffer>, front: usize, id: u32,
+    flips: Vec<Flip>, next_flip: usize, pen: Vec<Sample>, next_pen: usize,
     queue: VecDeque<(f64, u16, u16, i32)>, abs: [i32; 3], keys: [bool; 2], pub lost: usize,
     /// (time the picture came up, how many flips are in it)
     pub shown: Vec<f64>,
@@ -53,15 +58,27 @@ fn apply(px: &mut [u8], op: &Op) {
     }
 }
 
+/// The part of the panel an operation changes.
+fn touched(op: &Op) -> Option<Rect> {
+    let (l, t, r, b) = match *op {
+        Op::Fill { at, .. } => (at.x as i32, at.y as i32, (at.x + at.w) as i32, (at.y + at.h) as i32),
+        Op::Line { a, b, width, .. } => (a.0.min(b.0) - width, a.1.min(b.1) - width, a.0.max(b.0) + width + 1, a.1.max(b.1) + width + 1),
+        Op::Scroll { .. } => (0, 0, W as i32, H as i32),
+    };
+    let (l, t, r, b) = (l.max(0), t.max(0), r.min(W as i32), b.min(H as i32));
+    (r > l && b > t).then(|| Rect { x: l as usize, y: t as usize, w: (r - l) as usize, h: (b - t) as usize })
+}
+
 impl World {
     pub fn new(page: &[Op], flips: Vec<Flip>, pen: Vec<Sample>) -> World {
         let mut px = vec![255u8; W * H * 4];
         for op in page { apply(&mut px, op); }
         let luma: Vec<u8> = px.as_chunks::<4>().0.iter().map(|p| p[1]).collect();
-        World { now: 1.0, panel: Panel::new(&luma), copy_at: 1.0, buffers: (0..3).map(|_| Buffer { px: px.clone(), applied: 0 }).collect(), front: 0, id: 1, flips, next_flip: 0, ops: vec![], pen, next_pen: 0,
+        World { now: 1.0, panel: Panel::new(&luma), copy_at: 1.0, notes: false, buffers: (0..3).map(|_| Buffer { px: px.clone(), stale: vec![] }).collect(), picture: px, front: 0, id: 1, flips, next_flip: 0, pen, next_pen: 0,
             queue: VecDeque::new(), abs: [-1, -1, 0], keys: [false; 2], lost: 0, shown: vec![], stalls: vec![] }
     }
-    pub fn luma(&self, x: usize, y: usize) -> u8 { self.buffers[self.front].px[(y * W + x) * 4 + 1] }
+    /// The app's own picture there: what the glass ought to show.
+    pub fn luma(&self, x: usize, y: usize) -> u8 { self.picture[(y * W + x) * 4 + 1] }
     pub fn picture_id(&self) -> u32 { self.id }
     fn next_event(&self) -> f64 {
         let f = self.flips.get(self.next_flip).map_or(f64::MAX, |f| f.t);
@@ -80,12 +97,11 @@ impl World {
         self.panel.settle_to(self.now);
     }
     fn flip(&mut self) {
-        self.ops.append(&mut self.flips[self.next_flip].ops);
+        for op in &self.flips[self.next_flip].ops { apply(&mut self.picture, op); if let Some(r) = touched(op) { for b in &mut self.buffers { b.stale.push(r) } } }
         self.next_flip += 1;
         self.front = (self.front + 1) % self.buffers.len();
         let b = &mut self.buffers[self.front];
-        for op in &self.ops[b.applied..] { apply(&mut b.px, op); }
-        b.applied = self.ops.len();
+        for r in b.stale.drain(..) { for y in r.y..r.y + r.h { let k = (y * W + r.x) * 4..(y * W + r.x + r.w) * 4; b.px[k.clone()].copy_from_slice(&self.picture[k]); } }
         self.id += 1;
         self.shown.push(self.now);
     }
@@ -110,7 +126,7 @@ static mut WORLD: *mut World = std::ptr::null_mut();
 fn world<'a>() -> &'a mut World { unsafe { &mut *WORLD } }
 
 extern "C" {
-    fn sim_start(w: i32, h: i32);
+    fn sim_start(w: i32, h: i32, notes: i32);
     fn sim_pass(new_picture: i32);
     fn sim_set(key: *const c_char, v: i32) -> i32;
     fn sim_counter(key: *const c_char) -> i64;
@@ -143,15 +159,15 @@ extern "C" {
     0
 }
 
-pub const COUNTERS: &[&str] = &["syn_dropped", "pen_resyncs", "pen_eager_strokes", "pen_eager_frames", "pen_eager_scrolls", "pen_eager_aways", "pen_idle_fulls", "pen_idle_flips"];
+pub const COUNTERS: &[&str] = &["syn_dropped", "pen_resyncs", "pen_eager_strokes", "pen_eager_frames", "pen_eager_scrolls", "pen_eager_aways", "pen_idle_fulls", "pen_idle_flips", "predict_draws"];
 
 /// The engine's main loop until `end`. `look` sees the world at each of the moments `stops`.
 pub fn run(w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look: &mut dyn FnMut(&World)) -> Result<Vec<(&'static str, i64)>, String> {
     let _one = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-    unsafe { WORLD = w; sim_start(W as i32, H as i32); }
+    unsafe { WORLD = w; sim_start(W as i32, H as i32, (*WORLD).notes as i32); }
     for (k, v) in conf {
         if unsafe { sim_set(CString::new(k.as_str()).unwrap().as_ptr(), *v) } == 0 {
-            return Err(format!("no setting {k:?} here; known: go103_flight_ms, pen_idle_full_ms, pen_eager, ink_min_ms"));
+            return Err(format!("no setting {k:?} here; known: go103_flight_ms, pen_idle_full_ms, pen_eager, ink_min_ms, predict_ms"));
         }
     }
     // from here on the world is reached through WORLD only, as the C side does

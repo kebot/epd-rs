@@ -2,18 +2,19 @@
 //! Strokes recorded on the tablet with tools/pendemo, played back through the engine.
 //!
 //! One event a line, times in ms, positions on the panel: `N t x y` the pen lands, `S t x y` moves, `U t` lifts,
-//! `A t s` the app drew all samples up to time s, `P t` a new picture was seen on the plane.
+//! `notes` alone on a line: made in our Notes, where the engine draws the ink. `A t s` the app drew all samples up to time s, `P t` a new picture was seen on the plane.
 use crate::engine::{Flip, Op, Pen, Sample};
 use crate::scene::{Run, Scene};
 
 #[derive(Clone, Default)]
-pub struct Recording { pub pen: Vec<Sample>, draws: Vec<(f64, f64)>, pictures: Vec<f64> }
+pub struct Recording { pub pen: Vec<Sample>, draws: Vec<(f64, f64)>, pictures: Vec<f64>, notes: bool }
 
 impl Recording {
     pub fn parse(text: &str) -> Result<Recording, String> {
         let mut r = Recording::default();
         for (n, l) in text.lines().enumerate().filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
             let w: Vec<&str> = l.split_whitespace().collect();
+            if w == ["notes"] { r.notes = true; continue; }
             let num = |k: usize| w.get(k).and_then(|v| v.parse::<f64>().ok()).ok_or(format!("line {}: {l:?} needs a number in place {k}", n + 1));
             let t = 1.1 + num(1)? / 1000.0;
             match w[0] {
@@ -36,7 +37,7 @@ impl Recording {
         for w in self.pen.windows(2).filter(|w| w[1].kind == Pen::Move) {
             if let Some(f) = self.held(w[1].t).and_then(|t| flips.iter_mut().find(|f| f.t == t)) { f.ops.push(Op::Line { a: (w[0].x, w[0].y), b: (w[1].x, w[1].y), width: 5, shade: 0 }); }
         }
-        Scene::recorded(self.pen.clone(), flips)
+        Scene::recorded(if self.notes { crate::App::notes() } else { crate::App::plain() }, self.pen.clone(), flips)
     }
     pub fn delays(&self, run: &Run) -> Vec<Option<f64>> { run.delays(Some(&|t| self.held(t))) }
 }

@@ -196,7 +196,7 @@ impl SceneFile {
     pub fn load(path: &Path) -> Result<(SceneFile, Scene), String> {
         let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let f: SceneFile = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut app = match f.app.as_deref().unwrap_or("plain") { "plain" => App::plain(), "ink_api" => App::ink_api(), "excalidraw" => App::excalidraw(), a => return Err(format!("{}: no app {a:?}: plain, ink_api or excalidraw", path.display())) };
+        let mut app = match f.app.as_deref().unwrap_or("plain") { "plain" => App::plain(), "ink_api" => App::ink_api(), "excalidraw" => App::excalidraw(), "notes" => App::notes(), a => return Err(format!("{}: no app {a:?}: plain, ink_api, excalidraw or notes", path.display())) };
         if let Some(v) = f.tool { app.tool = v } if let Some(v) = f.shade { app.shade = v } if let Some(v) = f.delay_ms { app.delay_ms = v }
         let mut s = Scene::new(app).named(&path.file_stem().unwrap().to_string_lossy());
         if let Some(c) = f.celsius { s = s.celsius(c) }

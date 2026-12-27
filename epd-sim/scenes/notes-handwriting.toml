@@ -1,0 +1,18 @@
+about = "Writing in our own Notes: the engine draws the ink (9 and 20 ms on the tablet), the app adds each stroke after the lift."
+app = "notes"
+
+[[do]]
+scribble = { from = [250, 500], to = [1600, 500] }
+[[do]]
+wait_ms = 200
+[[do]]
+scribble = { from = [250, 700], to = [1600, 700] }
+[[do]]
+dot = { at = [1650, 700] }
+
+[expect]
+complete = true
+no_flash = true
+all_pen_sent = true
+pen_median_under_ms = 13
+pen_p90_under_ms = 26

@@ -3,6 +3,7 @@
    clock, pen, picture and panel come from the simulator. Only what those functions touch is here. Three things are
    stand-ins and not the engine's code; each says so: sim_pass, settle_tick and the app checks of pen_eager_ok. */
 #include <errno.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,13 +52,15 @@ static int scr_w = 2480, scr_h = 1860;
 struct ebc_update { unsigned top, left, width, height, waveform_mode, update_mode, update_marker; int temp; unsigned flags; };
 struct plot_req { unsigned l, t, w, h; int wave; };
 
-/* the rest of the daemon, as it is while someone draws in an app that is not ours */
+/* the rest of the daemon, as it is while someone draws. in_notes: in our own notes app, whose ink the engine draws itself */
+static int in_notes;
 static const char fg_pkg[] = "sim.app";
 static int booted = 1, own_ui, in_keyguard, screen_off, sleeping, boot_hold, panel_final, cfg_pen = 1, cfg_ink = 1, cfg_dump_mask, cfg_hover_warm, cfg_tap_px,
-    cfg_wet_tone, cfg_ink_aa, cfg_cut_stroke, cfg_trace, cfg_send_trace, cfg_plot_passes = 1, fg_mode, regions = 1, have_prev, pen_fd = 3;
+    cfg_wet_tone, cfg_ink_aa = 1, cfg_ink_press = 1, cfg_nib_round = 1, dc_stage, pad_ink_white, ink_w = 3, cfg_cut_stroke, cfg_trace, cfg_send_trace, cfg_plot_passes = 1, fg_mode, regions = 1, have_prev, pen_fd = 3;
 static double hold_until, busy_until;
 static int pen_down, pen_hover, pen_side, pen_eraser, pen_plot, pen_x = -1, pen_y = -1, pen_pressure, pen_moved, pen_sx = -1, pen_sy = -1, last_ix = -1, last_iy = -1,
-    last_ix4 = -1, last_iy4 = -1, px0 = -1, first_mark_pending, stroke_snap_wanted, stroke_first_done, batch_pending, wet_k, pred_q, t_down;
+    last_ix4 = -1, last_iy4 = -1, px0 = -1, first_mark_pending, stroke_snap_wanted, stroke_first_done, batch_pending, wet_k = 64, t_down, py0, px1, py1;
+static unsigned char bayer8[64];   /* pencil tones: not used here */
 static double pen_down_at, pen_up_at, pen_last_ev, batch_ev0, tr_ev, tr_read, tr_paint, tr_flush, tr_io_in, tr_io_out, last_frame, first_ms[64], plot_last_submit, plot_last_sub_ms, plot_worst_ms;
 static int tr_want, first_i, first_n, plot_ioctl_last_errno, a2_dirty, a2_ghost, dirty, gx0, gy0, gx1, gy1, pad_tone_lo, pad_tone_hi;
 static char pad_owner[1];
@@ -106,25 +109,19 @@ static void union_add(unsigned l, unsigned t, unsigned w, unsigned h) {
     if ((int)l < ux0) ux0 = l; if ((int)t < uy0) uy0 = t; if ((int)(l + w) > ux1) ux1 = l + w; if ((int)(t + h) > uy1) uy1 = t + h;
 }
 static void box_add(int *a, int *b, int *c, int *d, unsigned l, unsigned t, unsigned w, unsigned h) {}
-static void stroke_box_add(int l, int t, int r, int b) {}
 static void send_trace(unsigned m, int src, int wave, int full, unsigned l, unsigned t, unsigned w, unsigned h, int rc, long frames) {}
 static void fb_sync(int start, int write) {}
 static void cache_flush_inval(const void *p, size_t n) {}
 static void pool_start(void) {}
-/* the app checks: always an app that draws its own ink */
-static int owned_pkg(const char *p) { return 0; }
+/* the app checks: an app that draws its own ink, or our notes app with the whole page as its writing area */
+static int owned_pkg(const char *p) { return in_notes; }
 static int selfclean_pkg(const char *p) { return 0; }
 static int night_theme_now(void) { return 0; }
-static int plot_allowed_at(int x, int y) { return 0; }
-/* ink of our own: none here */
-static int nib_press(void) { return 0; }
-static int nib_w(void) { return 3; }
-static int nib_q_for(int p) { return 12; }
-static void plot_stamp(unsigned l, unsigned t, unsigned w, unsigned h) {}
-static void plot_segment(int a, int b, int c, int d, int half) {}
-static void plot_segment_sub(int a, int b, int c, int d, int q) {}
-static void pred_reset(void) {} static void pred_retract(void) {} static void pred_draw(int q) {} static void pred_sample(int x, int y, double t) {}
-static void ink_mask_clear(void) {} static void mask_dump(void) {} static int mask_ready(void) { return 1; }
+static int plot_allowed_at(int x, int y) { return in_notes; }
+static int nib_press(void) { return 1; }
+static int nib_w(void) { return ink_w; }
+static void dc_end(void) {}
+static void mask_dump(void) {}
 static void cut_set(int v) {} static void apply_mode(int m) {} static void pen_mark(void) {} static void lat_add(double a, double b, double c, double d) {}
 static void pen_to_panel(int x, int y, int *sx, int *sy) { *sx = x; *sy = y; }
 static void pen_to_panel_sub(int x, int y, int *sx, int *sy) { *sx = x * 4; *sy = y * 4; }
@@ -161,9 +158,11 @@ static void pen_idle_full_tick(double t) {}
 #undef fprintf
 
 /* Stand-in for the daemon's settle (main loop, epdbridge.c): once the page has been still for go103_hold_ms and the pen up for
-   settle_pen_ms, one quality pass over everything that changed or went out two-tone. */
+   settle_pen_ms, one quality pass over everything that changed or went out two-tone. In Notes about 1.1 s after the last lift, as
+   recorded on the tablet (2026-12-26). */
 static void settle_tick(double t) {
-    if (!(a2_dirty || pending || dirty) || pen_down || t_down || t - last_frame < 0.6 || t - pen_up_at < 0.35) return;
+    if (!(a2_dirty || pending || dirty) || pen_down || t_down || t - last_frame < 0.6 || t - pen_up_at < (in_notes ? 1.0 : 0.35)) return;
+    if (in_notes) ink_mask_clear();   /* the app has drawn the strokes itself by now */
     if (want_full) { want_full = flash_owed = a2_dirty = pending = dirty = 0; plot_fb(); sim_update(0, 0, SCREEN_W, SCREEN_H, WAVE_GC16, 1, WHY_SETTLE); ux0 = uy0 = 1 << 30; ux1 = uy1 = -1; return; }
     if (pending) union_add(rx, ry, rw, rh);
     if (detect_region()) union_add(rx, ry, rw, rh);
@@ -179,22 +178,25 @@ int sim_set(const char *key, int v) {   /* the names of epd.conf */
     else if (!strcmp(key, "pen_idle_full_ms")) cfg_pen_idle_full = v;
     else if (!strcmp(key, "pen_eager")) cfg_pen_eager = v;
     else if (!strcmp(key, "ink_min_ms")) cfg_ink_min_ms = v;
+    else if (!strcmp(key, "predict_ms")) cfg_predict_ms = v;
     else return 0;
     return 1;
 }
 
 /* a fresh start of the daemon; the simulator's first picture counts as seen */
-void sim_start(int w, int h) {
-    static int kept, d_flight, d_idle, d_eager, d_min;
-    if (!kept) { kept = 1; d_flight = cfg_go103_flight; d_idle = cfg_pen_idle_full; d_eager = cfg_pen_eager; d_min = cfg_ink_min_ms; }
-    cfg_go103_flight = d_flight; cfg_pen_idle_full = d_idle; cfg_pen_eager = d_eager; cfg_ink_min_ms = d_min;
-    scr_w = w; scr_h = h;
+void sim_start(int w, int h, int notes) {
+    static int kept, d_flight, d_idle, d_eager, d_min, d_pred;
+    if (!kept) { kept = 1; d_flight = cfg_go103_flight; d_idle = cfg_pen_idle_full; d_eager = cfg_pen_eager; d_min = cfg_ink_min_ms; d_pred = cfg_predict_ms; }
+    cfg_go103_flight = d_flight; cfg_pen_idle_full = d_idle; cfg_pen_eager = d_eager; cfg_ink_min_ms = d_min; cfg_predict_ms = d_pred;
+    in_notes = notes; scr_w = w; scr_h = h;
+    if (ink_mask) ink_mask_clear();
+    mask_l = -1; pred_on = pred_rec_n = 0; pred_reset();
     pe_at = 0; pen_eager_look(0);   /* its half-done comparison is dropped */
     memset(tile_ink, 0, sizeof tile_ink); memset(tile_eager, 0, sizeof tile_eager); memset(tile_until, 0, sizeof tile_until); memset(tile_pass2, 0, sizeof tile_pass2);
     memset(tile_pen_at, 0, sizeof tile_pen_at); memset(pe_fast, 0, sizeof pe_fast); memset(pe_ring, 0, sizeof pe_ring); memset(pe_pkg, 0, sizeof pe_pkg);
     want_full = flash_owed = 0; pe_full_for = 0;
     pe_fast_any = pe_qn = pe_off = pe_away = 0; pe_head = 0; pe_frame_at = pe_look_at = pe_q_at = pen_ev_at = 0; pe_lost_x = pe_lost_y = -1;
-    pe_strokes = pe_frames = pe_scrolls = pe_aways = pe_fulls = pe_full_flips = pen_resyncs = syn_dropped = plot_held = plot_waits = plot_box_busy = 0;
+    pred_draws = pe_strokes = pe_frames = pe_scrolls = pe_aways = pe_fulls = pe_full_flips = pen_resyncs = syn_dropped = plot_held = plot_waits = plot_box_busy = 0;
     pen_down = pen_hover = pen_side = pen_eraser = pen_plot = pen_moved = first_mark_pending = batch_pending = 0;
     pen_x = pen_y = pen_sx = pen_sy = last_ix = last_iy = last_ix4 = last_iy4 = px0 = -1; pen_pressure = 0;
     pen_down_at = pen_up_at = pen_last_ev = last_frame = plot_last_submit = plot_last_flush = batch_ev0 = 0;
@@ -207,6 +209,7 @@ void sim_start(int w, int h) {
 /* Stand-in for one turn of the daemon's main loop: the calls the pen path has there, in the same order. */
 void sim_pass(int new_picture) {
     double t = now();
+    cfg_flight_ms = in_notes ? cfg_go103_flight : -1;   /* as the daemon pins it while the notes app is in front */
     pen_tick(t);
     plot_flush(t, pe_frame_at > 0 && t - pe_frame_at < 0.25);
     if (new_picture) {
@@ -222,7 +225,7 @@ void sim_pass(int new_picture) {
 
 long sim_counter(const char *k) {   /* the names of pen_stats */
     return !strcmp(k, "syn_dropped") ? syn_dropped : !strcmp(k, "pen_resyncs") ? pen_resyncs : !strcmp(k, "pen_eager_scrolls") ? pe_scrolls : !strcmp(k, "pen_eager_aways") ? pe_aways
-        : !strcmp(k, "pen_eager_frames") ? pe_frames : !strcmp(k, "pen_eager_strokes") ? pe_strokes : !strcmp(k, "pen_idle_fulls") ? pe_fulls : !strcmp(k, "pen_idle_flips") ? pe_full_flips : -1;
+        : !strcmp(k, "pen_eager_frames") ? pe_frames : !strcmp(k, "pen_eager_strokes") ? pe_strokes : !strcmp(k, "pen_idle_fulls") ? pe_fulls : !strcmp(k, "pen_idle_flips") ? pe_full_flips : !strcmp(k, "predict_draws") ? pred_draws : -1;
 }
 
 int sim_frames(int wave, int celsius) { return go103_frames(wave, celsius); }

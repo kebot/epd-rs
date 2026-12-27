@@ -32,15 +32,19 @@ pub struct App {
     pub delay_ms: f64,
     /// Between two pictures while drawing, ms.
     pub picture_ms: f64,
+    /// Our own notes app: the engine draws the ink, the app adds the finished stroke after the lift.
+    pub notes: bool,
 }
 impl Default for App { fn default() -> App { App::plain() } }
 impl App {
     /// An ordinary Android drawing app.
-    pub fn plain() -> App { App { tool: Tool::Ink, shade: 0, width: 5, delay_ms: 34.0, picture_ms: 13.0 } }
+    pub fn plain() -> App { App { tool: Tool::Ink, shade: 0, width: 5, delay_ms: 34.0, picture_ms: 13.0, notes: false } }
     /// Google's Ink API: quicker.
     pub fn ink_api() -> App { App { delay_ms: 8.0, ..App::plain() } }
     /// Excalidraw in the browser: its ink is a dark grey, not black.
     pub fn excalidraw() -> App { App { shade: 30, ..App::plain() } }
+    /// BookedOS Notes: the engine draws the ink under the pen, the app the finished stroke `delay_ms` after the lift.
+    pub fn notes() -> App { App { notes: true, width: 3, delay_ms: 60.0, ..App::plain() } }
     pub fn shade(self, shade: u8) -> App { App { shade, ..self } }
     pub fn tool(self, tool: Tool) -> App { App { tool, ..self } }
 }
@@ -82,7 +86,7 @@ const START: f64 = 1.1;
 impl Scene {
     pub fn new(app: App) -> Scene { Scene { name: "scene".into(), app, page: vec![], acts: vec![], conf: vec![], copy_at: 1.0, celsius: 30, given: None } }
     /// Recorded input instead of a story; see `recording`.
-    pub fn recorded(pen: Vec<Sample>, flips: Vec<Flip>) -> Scene { Scene { given: Some((pen, flips)), ..Scene::new(App::plain()) } }
+    pub fn recorded(app: App, pen: Vec<Sample>, flips: Vec<Flip>) -> Scene { Scene { given: Some((pen, flips)), ..Scene::new(app) } }
     pub fn named(mut self, name: &str) -> Scene { self.name = name.into(); self }
     /// What is on the page before anything happens.
     pub fn page(mut self, a: At, b: At, shade: u8) -> Scene { self.page.push(Op::Fill { at: box_to_panel(a, b), shade }); self }
@@ -130,6 +134,11 @@ impl Scene {
     fn answer(&self, drawn: &[(f64, At)], flips: &mut Vec<Flip>) {
         let (App { tool, shade, width, .. }, pace) = (self.app.clone(), self.app.picture_ms.max(1.0) / 1000.0);
         let (mut done, mut t) = (0, drawn[0].0 + self.app.delay_ms / 1000.0);
+        if self.app.notes {   // the whole stroke at once, after the lift
+            let ops = (0..drawn.len()).map(|i| Op::Line { a: drawn[i.max(1) - 1].1, b: drawn[i].1, width, shade }).collect();
+            flips.push(Flip { t: drawn.last().unwrap().0 + self.app.delay_ms / 1000.0, ops });
+            return;
+        }
         let edges = |a: At, b: At, shade: u8| { let c = [(a.0, a.1), (b.0, a.1), (b.0, b.1), (a.0, b.1), (a.0, a.1)]; c.windows(2).map(|w| Op::Line { a: w[0], b: w[1], width, shade }).collect::<Vec<_>>() };
         while done < drawn.len() {
             let upto = drawn.iter().rposition(|d| d.0 <= t - self.app.delay_ms / 1000.0 + 1e-9).unwrap() + 1;
@@ -159,7 +168,7 @@ impl Scene {
     pub fn run_seen(&self, stops: &[f64], look: &mut dyn FnMut(&World)) -> Result<Run, String> {
         let (pen, flips, stalls, last) = self.build();
         let mut w = World::new(&self.page, flips, pen.clone());
-        (w.copy_at, w.panel.celsius, w.stalls) = (self.copy_at, self.celsius, stalls);
+        (w.copy_at, w.panel.celsius, w.stalls, w.notes) = (self.copy_at, self.celsius, stalls, self.app.notes);
         let end = last + if self.given.is_some() { 0.0 } else { 3.0 };
         let stops: Vec<f64> = stops.iter().map(|ms| START + ms / 1000.0).collect();
         let counters = engine::run(&mut w, &self.conf, end, &stops, look)?;
@@ -180,6 +189,7 @@ impl Run {
     /// `held` says when the app's picture first held a sample; without it the app's delay is used.
     pub fn delays(&self, held: Option<&dyn Fn(f64) -> Option<f64>>) -> Vec<Option<f64>> {
         self.pen.iter().filter(|s| matches!(s.kind, Pen::Down | Pen::Move)).map(|s| {
+            if self.world.notes { return self.updates().iter().find(|u| u.back >= s.t + 0.001 && u.at.has(s.x as usize, s.y as usize)).map(|u| u.back - s.t); }   // as the tablet's own log is read
             let ready = match held { Some(f) => f(s.t)?, None => { let d = s.t + self.app_delay.unwrap_or(0.0) - 1e-6; *self.world.shown.iter().find(|v| **v >= d)? } };
             self.updates().iter().find(|u| u.copied >= ready && u.at.has(s.x as usize, s.y as usize)).map(|u| u.back - s.t)
         }).collect()

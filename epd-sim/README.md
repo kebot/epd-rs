@@ -20,7 +20,7 @@ tablet, 1860 across and 2480 down.
 ```rust
 use epd_sim::{at, App, Scene, Stroke};
 
-Scene::new(App::excalidraw())                     // or plain(), ink_api(); .shade(100), .tool(Tool::Rectangle)
+Scene::new(App::excalidraw())                     // or plain(), ink_api(), notes(); .shade(100), .tool(Tool::Rectangle)
     .named("my first test")
     .pen(Stroke::line(at(300, 500), at(1500, 1900)).over_ms(700))
     .wait_ms(300)
@@ -36,7 +36,7 @@ Or without Rust, as a file in `scenes/`; `cargo test` picks it up by itself:
 
 ```toml
 about = "What this guards against."
-app = "excalidraw"          # plain, ink_api; also: tool, shade, delay_ms, celsius, set = { go103_flight_ms = 30 }
+app = "excalidraw"          # plain, ink_api, notes; also: tool, shade, delay_ms, celsius, set = { go103_flight_ms = 30 }
 
 [[do]]
 stroke = { through = [[300, 500], [1500, 1900]], ms = 700 }
@@ -57,7 +57,7 @@ cargo run -- view scenes/x.toml /tmp/x.html      # step through it in a browser
 cargo run -- test --set go103_flight_ms=60       # another setting
 ```
 
-A good test fails when the engine is wrong. `sh tests/faults.sh` breaks the engine in eleven ways and expects the suite to
+A good test fails when the engine is wrong. `sh tests/faults.sh` breaks the engine in fifteen ways and expects the suite to
 notice each one; add a line there for a new rule.
 
 ## For agents
@@ -72,11 +72,12 @@ notice each one; add a line there for a new rule.
 
 `cargo run -- model` lists every rule of the driver model and whether it was measured, reported, assumed or is open.
 
-- **Checked:** the delay from pen to update, replayed from eight recordings, has its median within 10 ms of the tablet's,
+- **Checked:** the delay from pen to update, replayed from ten recordings, has its median within 10 ms of the tablet's,
   with nothing fitted to them. Earlier engines fail here with the faults they had on the tablet: missing greys, then the
   whole-screen flash, then neither.
 - **Not known:** two measured driver effects have no explanation yet (`same-twice`, `many-boxes`). Ghosting and how black the
   ink is cannot be seen here at all. A change that passes here still needs a look at the tablet.
-- **Covered:** the pen in apps that draw their own ink, and the redraw after it. **Stand-ins**, not the engine's code: the main
-  loop's order and the quality pass at rest (`csrc/shim.c` marks them). **Not covered yet:** ink in our own Notes, scrolling by
-  finger, page turns, sleep, wake, the dark theme.
+- **Covered:** the pen in apps that draw their own ink and the redraw after it; our own Notes, where the engine draws the ink
+  (black pen on a white page). **Stand-ins**, not the engine's code: the main
+  loop's order and the quality pass at rest (`csrc/shim.c` marks them). **Not covered yet:** Notes' other
+  brushes, eraser and dark page, scrolling by finger, page turns, sleep, wake, the dark theme.
