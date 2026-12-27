@@ -27,8 +27,8 @@ impl Quiet {
 }
 
 impl Redraw {
-    /// Another screen is up, and was drawn whole.
-    pub fn forget(&mut self, tiles: &mut Tiles) { self.owed.clear(); tiles.forget_fast(); }
+    /// Another screen is up. Returns the boxes that are white on the glass and get no greys from here any more.
+    pub fn forget(&mut self, tiles: &mut Tiles) -> Vec<Rect> { tiles.forget_fast(); std::mem::take(&mut self.owed) }
     /// The next step, if one is due.
     pub fn step(&mut self, t: f64, quiet: Quiet, wait_ms: i32, host: &mut dyn Host, tiles: &mut Tiles) -> Vec<Done> {
         let mut did = vec![];

@@ -5,6 +5,8 @@ use crate::host::Event;
 
 /// Less movement than this is a tap, panel pixels.
 const TAP_PX: i32 = 3;
+/// A finger that rolls a little drags nothing.
+const DRAG_PX: i32 = 48;
 /// A finger that says nothing for this long has gone.
 const SILENT_S: f64 = 2.0;
 
@@ -15,6 +17,8 @@ pub struct Touch {
     pub down: bool,
     /// It has moved since it came down: a scroll, not a tap.
     pub moved: bool,
+    /// Far enough to take the page along.
+    pub dragged: bool,
     pub down_at: f64, pub up_at: f64, pub moved_at: f64, seen_at: f64,
     pub taps: u32,
 }
@@ -32,11 +36,12 @@ impl Touch {
             (0, 3) => { self.ids = [None; 10]; if self.down { self.lift(t); } }   // events were lost: the next one begins anew
             (0, _) => {
                 let one = self.ids[0].is_some() && self.ids.iter().flatten().count() == 1;
-                if one && !self.down { (self.down, self.moved, self.down_at, self.from) = (true, false, t, self.at); }
+                if one && !self.down { (self.down, self.moved, self.dragged, self.down_at, self.from) = (true, false, false, t, self.at); }
                 else if !one && self.down { self.lift(t); }
                 else if one {
                     let far = (self.at.0 - self.from.0).abs().max((self.at.1 - self.from.1).abs());
-                    if far > TAP_PX { self.moved = true; }
+                    self.moved |= far > TAP_PX;
+                    self.dragged |= far > DRAG_PX;
                     if self.moved { self.moved_at = t; }
                 }
             }

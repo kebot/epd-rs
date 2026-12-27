@@ -14,7 +14,7 @@ pub struct Changed { seen: Vec<bool>, pub count: usize, pub round: Option<Cells>
 impl Default for Changed { fn default() -> Self { Changed { seen: vec![false; N], count: 0, round: None } } }
 impl Changed {
     pub fn has(&self, x: usize, y: usize) -> bool { self.seen[y * BLOCKS_X + x] }
-    fn add(&mut self, x: usize, y: usize) {
+    pub fn add(&mut self, x: usize, y: usize) {
         self.seen[y * BLOCKS_X + x] = true;
         self.count += 1;
         self.round = Some(self.round.map_or(Cells::one(x, y), |r| r.add(Cells::one(x, y))));
@@ -23,6 +23,15 @@ impl Changed {
 
 pub struct Watch { known: Vec<u8> }
 impl Default for Watch { fn default() -> Self { Self::new() } }
+/// The mean brightness of each block of a row.
+fn means(p: &Picture, by: usize) -> [u8; BLOCKS_X] {
+    let mut sum = [0u32; BLOCKS_X];
+    let ys = by as u32 * BLOCK..((by as u32 + 1) * BLOCK).min(H);
+    for y in ys.clone() {
+        for (s, block) in sum.iter_mut().zip(p.row(0, y, W).as_chunks::<32>().0) { *s += block.as_chunks::<4>().0.iter().map(|q| q[0] as u32 + q[1] as u32 + q[2] as u32).sum::<u32>(); }
+    }
+    sum.map(|s| (s / (BLOCK * ys.len() as u32 * 3)) as u8)
+}
 impl Watch {
     pub fn new() -> Watch { Watch { known: vec![255; N] } }
     /// The pixels a range of block rows covers.
@@ -34,18 +43,17 @@ impl Watch {
     pub fn compare(&mut self, p: &Picture, rows: Range<usize>, out: &mut Changed) -> Option<Rect> {
         let mut round: Option<Cells> = None;
         for by in rows {
-            let mut sum = [0u32; BLOCKS_X];
-            let ys = by as u32 * BLOCK..((by as u32 + 1) * BLOCK).min(H);
-            for y in ys.clone() {
-                for (s, block) in sum.iter_mut().zip(p.row(0, y, W).as_chunks::<32>().0) { *s += block.as_chunks::<4>().0.iter().map(|q| q[0] as u32 + q[1] as u32 + q[2] as u32).sum::<u32>(); }
-            }
-            for (bx, s) in sum.iter().enumerate() {
-                let (now, k) = ((s / (BLOCK * ys.len() as u32 * 3)) as u8, by * BLOCKS_X + bx);
+            for (bx, now) in means(p, by).into_iter().enumerate() {
+                let k = by * BLOCKS_X + bx;
                 if now.abs_diff(self.known[k]) > STEP { out.add(bx, by); round = Some(round.map_or(Cells::one(bx, by), |r| r.add(Cells::one(bx, by)))); }
                 self.known[k] = now;
             }
         }
         round.map(|r| r.grown(BLOCKS_X, BLOCKS_Y).pixels(BLOCK))
+    }
+    /// The blocks of one row that are not as known. Takes nothing over.
+    pub fn differs(&self, p: &Picture, by: usize) -> impl Iterator<Item = usize> + '_ {
+        means(p, by).into_iter().zip(&self.known[by * BLOCKS_X..]).enumerate().filter(|(_, (now, known))| now.abs_diff(**known) > STEP).map(|(bx, _)| bx)
     }
 }
 

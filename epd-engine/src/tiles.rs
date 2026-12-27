@@ -23,11 +23,13 @@ pub struct Tiles {
     ink: [bool; N], app: [bool; N], held_until: [f64; N],
     /// Sent fast from the app's own picture, and not drawn in quality since.
     fast: [bool; N],
+    /// The app showed a new picture during the last fast send: greys the driver believes drawn may not be.
+    doubt: [bool; N],
 }
 impl Default for Tiles { fn default() -> Self { Self::new() } }
 
 impl Tiles {
-    pub fn new() -> Tiles { Tiles { ink: [false; N], app: [false; N], held_until: [0.0; N], fast: [false; N] } }
+    pub fn new() -> Tiles { Tiles { ink: [false; N], app: [false; N], held_until: [0.0; N], fast: [false; N], doubt: [false; N] } }
     pub fn mark(&mut self, r: Rect, m: Mark) { for (x, y) in Cells::of(r, TILE).iter() { self.mark_tile(x, y, m); } }
     pub fn mark_tile(&mut self, x: usize, y: usize, m: Mark) { match m { Mark::Ink => self.ink[i(x, y)] = true, Mark::App => self.app[i(x, y)] = true } }
     pub fn forget_app(&mut self) { self.app = [false; N]; }
@@ -59,11 +61,16 @@ impl Tiles {
         }
         runs
     }
-    /// A run was taken by the driver. `fast`: it was the app's picture in black and white.
-    pub fn sent(&mut self, run: &Run, until: f64, fast: bool) {
-        for (x, y) in run.cells.iter() { let k = i(x, y); self.ink[k] = false; self.app[k] = false; self.held_until[k] = until; self.fast[k] |= fast; }
+    /// A run was taken by the driver. `fast`: it was the app's picture in black and white; `swapped`: or a newer one as it was.
+    pub fn sent(&mut self, run: &Run, until: f64, fast: bool, swapped: bool) {
+        for (x, y) in run.cells.iter() { let k = i(x, y); self.ink[k] = false; self.app[k] = false; self.held_until[k] = until; self.fast[k] |= fast; if fast { self.doubt[k] = swapped; } }
     }
 
+    /// The box round the tiles in doubt, which are so no longer: they go once more in black and white before any greys.
+    pub fn take_doubt(&mut self) -> Option<Rect> {
+        let round = (0..N).filter(|k| std::mem::take(&mut self.doubt[*k])).map(|k| Cells::one(k % TILES_X, k / TILES_X)).reduce(Cells::add);
+        round.map(|c| c.pixels(TILE))
+    }
     pub fn any_fast(&self) -> bool { self.fast.contains(&true) }
     pub fn is_fast(&self, x: u32, y: u32) -> bool { self.fast[i((x / TILE) as usize, (y / TILE) as usize)] }
     pub fn fast_boxes(&self) -> Vec<Cells> { group(|x, y| self.fast[i(x, y)], TILES_X, TILES_Y, 2, 64) }
@@ -98,7 +105,7 @@ mod tests {
         let mut t = Tiles::new();
         t.mark(at(5, 5), Mark::App);
         let run = t.due(1.0, true, true)[0];
-        t.sent(&run, 1.012, true);
+        t.sent(&run, 1.012, true, false);
         t.mark(at(4, 5), Mark::App); t.mark(at(5, 5), Mark::App); t.mark(at(6, 5), Mark::App);
         let runs = t.due(1.005, true, true);
         assert!(runs.len() == 2 && runs.iter().all(|r| !r.cells.near(Cells::one(5, 5), 0)));
@@ -127,7 +134,7 @@ mod tests {
     fn whitening_keeps_to_the_marked_tiles() {
         let mut t = Tiles::new();
         t.mark(at(1, 1), Mark::App);
-        let run = t.due(1.0, true, true)[0]; t.sent(&run, 1.0, true);
+        let run = t.due(1.0, true, true)[0]; t.sent(&run, 1.0, true, false);
         let mut px = vec![7u8; epd_hal::W as usize * 4 * epd_hal::H as usize];
         let mut p = epd_hal::Picture::new(&mut px, epd_hal::W as usize * 4);
         t.whiten(Rect { x: 40, y: 20, w: 100, h: 100 }, &mut p);

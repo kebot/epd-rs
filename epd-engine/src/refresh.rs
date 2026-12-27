@@ -13,6 +13,8 @@ pub enum Style { #[default] Quality, /** Always at once, in black and white. */ 
 const QUIET_S: f64 = 0.02; const QUIET_LOCK_S: f64 = 0.10; const QUIET_PEN_S: f64 = 0.6;
 /// A screen that never rests is drawn this long after its first change all the same.
 const AT_LAST_S: f64 = 0.4;
+/// After a stroke that holds only once no more of its ink is waited for.
+const INK_DONE_S: f64 = 1.5;
 /// Typing: a key shows at once, in black and white; one that comes with others, at the latest after this.
 const TYPING_S: f64 = 0.3;
 /// Between two fast pictures of a moving screen: the pace of the panel's own 13 frames.
@@ -115,7 +117,7 @@ impl Refresh {
         let ink = now.penned || now.inking;
         if ink && t - now.pen_up_at < if now.inking { 1.0 } else { 0.35 } { return Due::Nothing; }
         let quiet = if ink { QUIET_PEN_S } else if now.locked { QUIET_LOCK_S } else { QUIET_S };
-        let at_last = !ink && !now.typing && self.first.is_some_and(|f| t - f >= AT_LAST_S);
+        let at_last = (!ink || t - now.pen_up_at >= INK_DONE_S) && !now.typing && self.first.is_some_and(|f| t - f >= AT_LAST_S);
         if still >= quiet || at_last { if self.unsure.get().is_some() { Due::Live } else { Due::Settle } } else { Due::Nothing }
     }
 

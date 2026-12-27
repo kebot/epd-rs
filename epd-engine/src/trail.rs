@@ -16,56 +16,60 @@ fn look(p: &Picture, at: Rect) -> u64 {
     })
 }
 
+/// A tile the pen passed, last at `t`.
 struct Waiting {
-    x: usize, y: usize,
+    t: f64,
     /// The pen came here since the last look.
     new: bool,
     /// As last looked at. None: not known to be on the panel, so it goes with the next picture whatever it looks like.
     seen: Option<u64>,
 }
 
-pub struct Trail { waiting: Vec<Waiting>, pen_at: Vec<f64> }
+/// All tiles of the panel, row by row; Some: waited for.
+pub struct Trail { tiles: Vec<Option<Waiting>> }
 impl Default for Trail { fn default() -> Self { Self::new() } }
+const fn i(x: usize, y: usize) -> usize { y * TILES_X + x }
 
 impl Trail {
-    pub fn new() -> Trail { Trail { waiting: vec![], pen_at: vec![f64::MIN; TILES_X * TILES_Y] } }
-    pub fn clear(&mut self) { self.waiting.clear(); }
+    pub fn new() -> Trail { Trail { tiles: (0..TILES_X * TILES_Y).map(|_| None).collect() } }
+    pub fn clear(&mut self) { self.tiles.fill_with(|| None); }
     /// The tile is looked at with every picture.
-    pub fn holds(&self, x: usize, y: usize) -> bool { self.waiting.iter().any(|w| (w.x, w.y) == (x, y)) }
+    pub fn holds(&self, x: usize, y: usize) -> bool { self.tiles[i(x, y)].is_some() }
+    /// The tile or one beside it is: an app's thick or smoothed line may reach there.
+    pub fn is_near(&self, x: usize, y: usize) -> bool { Cells::one(x, y).grown(TILES_X, TILES_Y).iter().any(|(x, y)| self.holds(x, y)) }
     /// The pen drew in this box.
     pub fn passed(&mut self, r: Rect, t: f64) {
-        for (x, y) in Cells::of(r, TILE).iter() {
-            if !self.holds(x, y) { self.waiting.push(Waiting { x, y, new: true, seen: None }); }
-            self.pen_at[y * TILES_X + x] = t;
-        }
+        for (x, y) in Cells::of(r, TILE).iter() { self.tiles[i(x, y)].get_or_insert(Waiting { t, new: true, seen: None }).t = t; }
     }
     /// Remembers which of the tiles the pen just came to are blank: they need not go before something is there. What is in the
     /// others may be old, or a quick app's new ink.
     pub fn arrive(&mut self, host: &mut dyn Host) {
-        look_at(&mut self.waiting, host, |w| w.new, |w, now| { w.new = false; w.seen = (now == BLANK).then_some(BLANK); });
+        self.look_at(host, |w| w.new, |_, w, now| { w.new = false; w.seen = (now == BLANK).then_some(BLANK); });
     }
     /// The app shows a new picture: the tiles that look different in it, and those beside them that the pen went on to. The
     /// next picture may come up during the send; the driver then copies that one, and its ink is there.
     pub fn changed(&mut self, t: f64, host: &mut dyn Host) -> Vec<(usize, usize)> {
-        let pen_at = |x: usize, y: usize| self.pen_at[y * TILES_X + x];
-        self.waiting.retain(|w| t - pen_at(w.x, w.y) <= WAIT_S);
+        for w in &mut self.tiles { w.take_if(|w| t - w.t > WAIT_S); }
+        let mut goes = vec![false; self.tiles.len()];
         let mut ink = vec![];
-        look_at(&mut self.waiting, host, |_| true, |w, now| if w.seen.replace(now) != Some(now) { ink.push((w.x, w.y)); });
-        let goes = |w: &&Waiting| ink.iter().any(|&(x, y)| Cells::one(x, y).near(Cells::one(w.x, w.y), 1) && pen_at(w.x, w.y) >= pen_at(x, y));
-        self.waiting.iter().filter(goes).map(|w| (w.x, w.y)).collect()
+        self.look_at(host, |_| true, |at, w, now| if w.seen.replace(now) != Some(now) { ink.push((at, w.t)); });
+        for ((x, y), since) in ink {
+            for (x, y) in Cells::one(x, y).grown(TILES_X, TILES_Y).iter() { goes[i(x, y)] |= self.tiles[i(x, y)].as_ref().is_some_and(|w| w.t >= since); }
+        }
+        (0..goes.len()).filter(|k| goes[*k]).map(|k| (k % TILES_X, k / TILES_X)).collect()
     }
     /// What the panel got there is not known. False: the tile is not waited for.
-    pub fn unsure(&mut self, x: usize, y: usize) -> bool { self.waiting.iter_mut().find(|w| (w.x, w.y) == (x, y)).map(|w| w.seen = None).is_some() }
-}
-/// One read for each row of tiles: the tablet brings whole rows of pixels in step before a look.
-fn look_at(waiting: &mut [Waiting], host: &mut dyn Host, which: impl Fn(&Waiting) -> bool, mut then: impl FnMut(&mut Waiting, u64)) {
-    let mut some: Vec<&mut Waiting> = waiting.iter_mut().filter(|w| which(w)).collect();
-    if some.is_empty() { return; }
-    let Some(buffer) = host.on_screen() else { return };
-    some.sort_by_key(|w| (w.y, w.x));
-    for row in some.chunk_by_mut(|a, b| a.y == b.y) {
-        let at = Cells { l: row[0].x, t: row[0].y, r: row[row.len() - 1].x, b: row[0].y }.pixels(TILE);
-        host.read(buffer, at, &mut |p| for w in row.iter_mut() { let now = look(p, Cells::one(w.x, w.y).pixels(TILE)); then(w, now); });
+    pub fn unsure(&mut self, x: usize, y: usize) -> bool { self.tiles[i(x, y)].as_mut().map(|w| w.seen = None).is_some() }
+
+    /// Tiles side by side are read in one go.
+    fn look_at(&mut self, host: &mut dyn Host, which: impl Fn(&Waiting) -> bool, mut then: impl FnMut((usize, usize), &mut Waiting, u64)) {
+        let mut some: Vec<_> = self.tiles.iter_mut().enumerate().filter_map(|(k, w)| Some((k % TILES_X, k / TILES_X, w.as_mut().filter(|w| which(w))?))).collect();
+        if some.is_empty() { return; }
+        let Some(buffer) = host.on_screen() else { return };
+        for run in some.chunk_by_mut(|a, b| (a.0 + 1, a.1) == (b.0, b.1)) {
+            let at = Cells { l: run[0].0, t: run[0].1, r: run[run.len() - 1].0, b: run[0].1 }.pixels(TILE);
+            host.read(buffer, at, &mut |p| for (x, y, w) in run.iter_mut() { let now = look(p, Cells::one(*x, *y).pixels(TILE)); then((*x, *y), w, now); });
+        }
     }
 }
 

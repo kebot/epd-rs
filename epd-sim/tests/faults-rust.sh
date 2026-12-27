@@ -63,6 +63,21 @@ wait
 fault first-ink-taken-for-old trail.rs 's/(now == BLANK).then_some(BLANK)/Some(now)/' &
 fault swapped-ink-stays-lost engine.rs 's/if swapped {/if false {/' &
 fault trail-outlives-the-settle engine.rs 's/self.penned = false; self.follow.forget();/self.penned = false;/' &
-fault next-tile-stays-behind trail.rs 's/near(Cells::one(w.x, w.y), 1)/near(Cells::one(w.x, w.y), 0)/' &
+fault next-tile-stays-behind trail.rs 's/w.t >= since/w.t == since/' &
+wait
+fault page-taken-for-ink follow.rs 's/rows >= PAGE_ROWS/false/' &
+fault finger-taken-for-ink engine.rs 's/(self.touch.down \&\& self.touch.dragged) ||/false ||/' &
+fault ink-taken-for-a-scroll follow.rs 's/if !self.trail.is_near(tx, ty) { beside/if true { beside/' &
+fault look-ends-with-the-pen follow.rs 's/if self.fresh(t) { WAIT_S } else { 0.3 }/0.3/' &
+wait
+fault any-settle-ends-the-wait engine.rs 's/if self.penned \&\& matches/if matches/' &
+fault late-greys-not-converted follow.rs 's/< WAIT_S + FRESH_S/< WAIT_S/' &
+fault doubt-forgotten engine.rs 's/if let Some(at) = self.tiles.take_doubt() {.*}$//' &
+fault white-forgotten engine.rs 's/{ self.refresh.owed.add(white); }/{ let _ = white; }/' &
+wait
+fault animation-starves-after-ink refresh.rs 's/(!ink || t - now.pen_up_at >= INK_DONE_S)/!ink/' &
+fault buffers-go-round engine.rs 's/if host.on_screen() != self.compared { self.compared = None; }//' &
+fault stroke-outlives-its-app engine.rs 's/self.follow.leave(&mut self.tiles); self.penned = false;/self.follow.forget();/' &
+fault clean-leaves-the-wait engine.rs 's/Due::Settle | Due::Clean) {/Due::Settle) {/' &
 wait
 [ ! -s "$tmp/bad" ] && echo "every fault was caught"

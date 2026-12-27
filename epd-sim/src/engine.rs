@@ -18,7 +18,7 @@ pub struct Sample { pub t: f64, pub kind: Pen, pub x: i32, pub y: i32 }
 pub enum Signal {
     /// The touch screen: kind, code, value.
     Touch(u16, u16, i32),
-    Display(bool), QuickPanel, CleanAsked, Typing(bool), Speed(bool), Ask(epd_engine::ask::Ask),
+    Display(bool), QuickPanel, CleanAsked, Typing(bool), Speed(bool), /** Another app is in front, one whose pen is not followed unless it is "sim.app", the first one. */ App(&'static str), Ask(epd_engine::ask::Ask),
     /// The app has drawn a finished stroke itself, in this box.
     Dry(epd_hal::Rect),
 }
