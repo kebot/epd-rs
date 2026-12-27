@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The engine: one `pass` for each turn of the daemon's loop.
-use crate::{area::{around, BLOCKS_Y}, ask::{big, drives_all, Ask, Asks}, asleep::{Screen, Step}, follow::Follow, host::{send_prepared, BufferId, Host, Sent, Why}, ink::{Brush, Ink, SUB}, pen::{Digitizer, Do, Pen}, redraw::{Done, Quiet, Redraw}, refresh::{Due, Now, Refresh, Style}, tiles::{Mark, Tiles}, touch::Touch, watch::{Changed, Watch}};
+use crate::{area::{around, Region, BLOCKS_Y}, ask::{big, drives_all, Ask, Asks}, asleep::{Screen, Step}, follow::Follow, host::{send_prepared, BufferId, Host, Sent, Why}, ink::{Brush, Ink, SUB}, pen::{Digitizer, Do, Pen}, redraw::{Done, Quiet, Redraw}, refresh::{Due, Now, Refresh, Style}, tiles::{Mark, Tiles}, touch::Touch, watch::{Changed, Watch}};
 use epd_hal::{Mode, Picture, Rect, Request, Wave, H, W};
 
 /// Settings, under the names epd.conf has.
@@ -16,6 +16,20 @@ pub struct Config {
     /// Strokes are drawn again this long after the pen has gone; 0 = never.
     pub pen_idle_full_ms: i32,
     pub predict_ms: i32,
+}
+impl Config {
+    /// By its name in epd.conf. False: not one of the engine's.
+    pub fn set(&mut self, name: &str, value: i32) -> bool {
+        match name {
+            "go103_flight_ms" => self.go103_flight_ms = value,
+            "ink_min_ms" => self.ink_min_ms = value,
+            "pen_eager" => self.pen_eager = value != 0,
+            "pen_idle_full_ms" => self.pen_idle_full_ms = value,
+            "predict_ms" => self.predict_ms = value,
+            _ => return false,
+        }
+        true
+    }
 }
 impl Default for Config { fn default() -> Self { Config { go103_flight_ms: 12, ink_min_ms: 11, pen_eager: true, pen_idle_full_ms: 1500, predict_ms: 12 } } }
 
@@ -46,6 +60,7 @@ pub struct Engine {
     /// Ink went out since the last settle.
     penned: bool,
     asked_fast: bool,
+    dry: Region,
     /// The buffer last compared.
     compared: Option<BufferId>,
 }
@@ -55,6 +70,8 @@ fn paint(p: &mut Picture, at: Rect, grey: &[u8]) {
 }
 /// A tapped row's shade belongs to the tap this long.
 const ROW_AFTER_TAP_S: f64 = 0.8;
+/// Writing goes on after a shorter rest than this.
+const DRY_S: f64 = 0.3;
 
 /// Pure black and white: a fast waveform leaves a grey undrawn while the driver counts it as drawn.
 fn black_white(at: Rect, p: &mut Picture) {
@@ -66,16 +83,18 @@ fn black_white(at: Rect, p: &mut Picture) {
 impl Engine {
     pub fn new(config: Config, digitizer: Digitizer) -> Engine {
         Engine { config, front: Front::default(), pen: Pen::new(digitizer), touch: Touch::default(), ink: Ink::new(), tiles: Tiles::new(), follow: Follow::new(), redraw: Redraw::default(), refresh: Refresh::new(), asks: Asks::default(), screen: Screen::On,
-            watch: Watch::new(), sent_at: 0.0, strokes_in: String::new(), inking: false, first: false, penned: false, asked_fast: false, compared: None }
+            watch: Watch::new(), sent_at: 0.0, strokes_in: String::new(), inking: false, first: false, penned: false, asked_fast: false, dry: Region::default(), compared: None }
     }
     /// The picture on the screen counts as drawn.
     pub fn start(&mut self, host: &mut dyn Host) { self.known(host); }
     pub fn front(&mut self, front: Front) {
-        if front.app != self.front.app { self.asks.forget(); }
+        if front.app != self.front.app { self.asks.forget(); self.dry.take(); }
         if self.front.pad.is_some() && front.pad.is_none() { self.ink.clear(); }
         self.front = front;
     }
     pub fn ask(&mut self, a: Ask, t: f64) { self.asks.add(a, t); }
+    /// An app has drawn a stroke in full where ours is: shown once the pen rests.
+    pub fn ask_dry(&mut self, at: Rect) { self.dry.add(at); }
     /// An app wants a box at once, in black and white: a lasso, something dragged.
     pub fn ask_fast(&mut self, at: Rect) { self.tiles.mark(at, Mark::App); self.asked_fast = true; }
 
@@ -159,7 +178,8 @@ impl Engine {
     /// What the app in front asked for.
     fn answer(&mut self, host: &mut dyn Host) {
         let t = host.now();
-        if self.refresh.busy(t) { return; }
+        if self.refresh.busy(t) || self.pen.down { return; }
+        if t - self.pen.up_at > DRY_S { if let Some(at) = self.dry.take() { self.asks.add(Ask { at, full: false, picture: None, ready: false }, t); } }
         let Some(a) = self.asks.due(t, self.refresh.last_picture()) else { return };
         if let (Some(grey), Some(buffer)) = (&a.picture, host.on_screen()) {
             if grey.len() == (a.at.w * a.at.h) as usize { host.edit(buffer, a.at, &mut |p| paint(p, a.at, grey)); }

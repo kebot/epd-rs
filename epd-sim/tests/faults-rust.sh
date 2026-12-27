@@ -46,6 +46,7 @@ wait
 fault settle-too-late refresh.rs 's/const QUIET_S: f64 = 0.02/const QUIET_S: f64 = 0.4/' &
 fault never-at-last refresh.rs 's/t - f >= AT_LAST_S/false/' &
 fault scroll-too-often refresh.rs 's/const LIVE_S: f64 = 0.115/const LIVE_S: f64 = 0.03/' &
+fault typing-in-greys refresh.rs 's/if now.typing \&\& (still/if false \&\& (still/' &
 fault swap-ignored engine.rs 's/if sent == Sent::Swapped {/if false {/' &
 wait
 fault later-picture-forgotten engine.rs 's/if self.refresh.unseen() || host.on_screen() != self.compared/if false/' &

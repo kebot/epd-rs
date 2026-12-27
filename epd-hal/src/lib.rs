@@ -14,6 +14,8 @@ mod screen;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod sys;
 #[cfg(any(target_os = "linux", target_os = "android"))]
+pub mod input;
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod tablet;
 
 /// Panel pixels: X runs down the page as it is held, Y from its right edge to its left.

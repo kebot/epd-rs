@@ -94,6 +94,30 @@ impl Map {
         sync(&self.fd, SYNC_READ | SYNC_WRITE | SYNC_END)
     }
 }
+impl Map {
+    /// Only part of the bytes, for small boxes: the sync call above works on the whole buffer. The kernel's sync does nothing
+    /// for these buffers as far as was seen (C engine, 2026-10-18), so the cache's own lines are written out and dropped here,
+    /// before a look (the graphics chip wrote past the cache) and after a change.
+    pub fn part(&mut self, bytes: std::ops::Range<usize>, change: bool, f: impl FnOnce(&mut [u8])) {
+        let bytes = bytes.start.min(self.len)..bytes.end.min(self.len);
+        let from = self.at.as_ptr() as usize;
+        flush(from + bytes.start, from + bytes.end);
+        // SAFETY: as in `with`.
+        f(unsafe { std::slice::from_raw_parts_mut(self.at.as_ptr(), self.len) });
+        if change { flush(from + bytes.start, from + bytes.end); }
+    }
+}
+#[cfg(target_arch = "aarch64")]
+fn flush(from: usize, to: usize) {
+    let mut a = from & !63;
+    // SAFETY: cleans and drops cache lines of our own mapping; no value changes. Android lets programs do this.
+    unsafe {
+        while a < to { std::arch::asm!("dc civac, {}", in(reg) a, options(nostack, preserves_flags)); a += 64; }
+        std::arch::asm!("dsb sy", options(nostack, preserves_flags));
+    }
+}
+#[cfg(not(target_arch = "aarch64"))]
+fn flush(_: usize, _: usize) {}
 impl Drop for Map {
     // SAFETY: our own mapping, unmapped once.
     fn drop(&mut self) { unsafe { libc::munmap(self.at.as_ptr().cast(), self.len); } }
@@ -106,6 +130,44 @@ pub fn lock(f: &File) -> io::Result<bool> {
     let e = io::Error::last_os_error();
     if e.raw_os_error() == Some(libc::EWOULDBLOCK) { Ok(false) } else { Err(e) }
 }
+
+/// Seconds on the clock the kernel stamps input events with (once told to).
+pub fn monotonic() -> f64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `t` is ours.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    t.tv_sec as f64 + t.tv_nsec as f64 / 1e9
+}
+/// Waits until one of the files has something to read, or this long.
+pub fn wait(files: &[&File], seconds: f64) {
+    let mut p: Vec<_> = files.iter().map(|f| libc::pollfd { fd: f.as_raw_fd(), events: libc::POLLIN, revents: 0 }).collect();
+    let t = libc::timespec { tv_sec: seconds as _, tv_nsec: ((seconds % 1.0) * 1e9) as _ };
+    // SAFETY: the list and its length belong together.
+    unsafe { libc::ppoll(p.as_mut_ptr(), p.len() as _, &t, std::ptr::null()) };
+}
+/// Fills `out` from an input device; how many bytes the kernel gave.
+pub fn input_call(f: &File, n: u32, out: &mut [u8]) -> io::Result<usize> {
+    let number = 2 << 30 | (out.len() as u32) << 16 | (b'E' as u32) << 8 | n;
+    // SAFETY: the number carries the length of `out`, and these calls (EVIOCG...) write no more than that.
+    let r = unsafe { libc::ioctl(f.as_raw_fd(), number as _, out.as_mut_ptr()) };
+    if r < 0 { Err(io::Error::last_os_error()) } else { Ok(r as usize) }
+}
+pub fn input_clock_monotonic(f: &File) -> io::Result<()> {
+    let clock: libc::c_int = libc::CLOCK_MONOTONIC;
+    // SAFETY: EVIOCSCLOCKID reads one int.
+    let r = unsafe { libc::ioctl(f.as_raw_fd(), iow(b'E', 0xa0, 4) as _, &clock) };
+    if r < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+/// An Android property, or empty.
+#[cfg(target_os = "android")]
+pub fn property(name: &std::ffi::CStr) -> String {
+    let mut v = [0u8; 92];
+    // SAFETY: PROP_VALUE_MAX is 92, the closing zero included.
+    let n = unsafe { libc::__system_property_get(name.as_ptr(), v.as_mut_ptr().cast()) };
+    String::from_utf8_lossy(&v[..n.clamp(0, 91) as usize]).into_owned()
+}
+#[cfg(not(target_os = "android"))]
+pub fn property(_: &std::ffi::CStr) -> String { String::new() }
 
 // Checked while building for the tablet: a wrong layout does not compile. The numbers are the kernel's (drm.h, dma-buf.h).
 const _: () = {

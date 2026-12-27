@@ -43,6 +43,8 @@ impl Touch {
             _ => {}
         }
     }
+    /// Where the first finger is, in the touch screen's own measure.
+    pub fn at(&self) -> (i32, i32) { self.at }
     /// A tap ended, or is still down, no longer ago than `s`.
     pub fn tapped(&self, t: f64, s: f64) -> bool { !self.moved && self.down_at > 0.0 && (self.down || t - self.up_at < s) }
 }

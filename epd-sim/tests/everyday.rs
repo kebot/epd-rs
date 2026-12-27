@@ -67,6 +67,14 @@ fn a_blinking_cursor_rests() {
     assert!(s.run().updates().len() <= 4);
 }
 #[test]
+fn a_key_shows_at_once_and_its_greys_after_the_typing() {
+    let r = page().signal(Signal::Typing(true)).app_paints(at(300, 300), at(330, 340), 100).wait_ms(1500).signal(Signal::Typing(false)).run();
+    assert_eq!(whys(&r)[..2], [Why::Live, Why::Settle]);
+    let u = r.updates();
+    assert!(u[1].call - u[0].call > 1.4, "the greys waited");
+    complete(&r);
+}
+#[test]
 fn typing_shows_while_keys_come() {
     let mut s = page().signal(Signal::Typing(true));
     for i in 0..60 { s = s.app_paints(at(100 + i * 12, 60), at(108 + i * 12, 90), 0).wait_ms(16); }
@@ -160,6 +168,7 @@ fn chance(seed: u64) -> Option<String> {
                 _ => s.app_paints(a, b, dice(255) as u8),
             }.wait_ms([5, 60, 300, 900, 2500][dice(5) as usize]);
         }
+        s = s.signal(Signal::Typing(false));   // two seconds after the last key
         let r = s.run();
         let g = glass(&r.world);
         let flash = !cleans && r.updates().iter().any(|u| u.full && u.at.w * u.at.h > 2480 * 1860 / 4);

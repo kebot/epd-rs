@@ -1,0 +1,19 @@
+[package]
+name = "epd-daemon"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "The Go 10.3's display engine as a program: the engine, the tablet it runs on, and what looks after them"
+publish = false
+
+[[bin]]
+name = "epdbridge"
+path = "src/main.rs"
+
+[dependencies]
+epd-hal = { path = "../epd-hal" }
+epd-engine = { path = "../epd-engine" }
+
+[profile.release]
+strip = true
+lto = true

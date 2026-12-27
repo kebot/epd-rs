@@ -32,16 +32,7 @@ impl Host for World {
 
 pub fn run(w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look: &mut dyn FnMut(&World)) -> Result<Vec<(&'static str, i64)>, String> {
     let mut c = Config::default();
-    for (k, v) in conf {
-        match k.as_str() {
-            "go103_flight_ms" => c.go103_flight_ms = *v,
-            "ink_min_ms" => c.ink_min_ms = *v,
-            "pen_eager" => c.pen_eager = *v != 0,
-            "pen_idle_full_ms" => c.pen_idle_full_ms = *v,
-            "predict_ms" => c.predict_ms = *v,
-            _ => return Err(unknown(k)),
-        }
-    }
+    for (k, v) in conf { if !c.set(k, *v) { return Err(unknown(k)); } }
     let mut e = Engine::new(c, Digitizer { x: W as i32 - 1, y: H as i32 - 1 });
     let mut front = Front { app: "sim.app".into(), pad: w.notes.then(|| Pad { area: Rect::ALL, brush: Brush::default() }), follow_pen: !w.notes, ..Front::default() };
     e.front(front.clone());

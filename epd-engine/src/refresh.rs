@@ -13,7 +13,7 @@ pub enum Style { #[default] Quality, /** Always at once, in black and white. */ 
 const QUIET_S: f64 = 0.02; const QUIET_LOCK_S: f64 = 0.10; const QUIET_PEN_S: f64 = 0.6;
 /// A screen that never rests is drawn this long after its first change all the same.
 const AT_LAST_S: f64 = 0.4;
-/// Typing: the keys and the line show this often.
+/// Typing: a key shows at once, in black and white; one that comes with others, at the latest after this.
 const TYPING_S: f64 = 0.3;
 /// Between two fast pictures of a moving screen: the pace of the panel's own 13 frames.
 const LIVE_S: f64 = 0.115;
@@ -107,9 +107,10 @@ impl Refresh {
         let moving = self.scrolling(t, now);
         if changed && self.last > self.live_seen && !now.penned && !now.inking {
             if now.style == Style::Speed || moving { return Due::Live; }
-            if now.typing && t - self.first.unwrap() >= TYPING_S && still < QUIET_S { return Due::Live; }
+            if now.typing && (still >= QUIET_S || t - self.first.unwrap() >= TYPING_S) { return Due::Live; }
         }
         if moving || (!changed && self.owed.get().is_none() && self.unsure.get().is_none()) { return Due::Nothing; }
+        if now.typing && !now.penned && !now.inking && self.unsure.get().is_none() { return Due::Nothing; }   // the greys wait for the end of the typing
         if self.row_until.is_some_and(|r| t < r) && !changed { return Due::Nothing; }
         let ink = now.penned || now.inking;
         if ink && t - now.pen_up_at < if now.inking { 1.0 } else { 0.35 } { return Due::Nothing; }

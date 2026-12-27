@@ -8,6 +8,8 @@ pub(crate) const STOP: &str = "/data/local/tmp/panel.stop";
 const LOCK: &str = "/data/local/tmp/panel.lock";
 
 struct Buffer { fb: u32, name: u32, pitch: usize, map: sys::Map }
+/// Android takes turns between three; more are left over from before.
+const KEPT: usize = 6;
 
 /// Looks at the panel; drives it only when opened with `drive`.
 pub struct Tablet { card: File, planes: Vec<u32>, buffers: Vec<Buffer>, ebc: Option<(File, File)>, marker: u32, start: Instant }
@@ -55,6 +57,7 @@ impl Tablet {
             Found::Known(i, _) => return Ok(i),
             Found::New(n) => {
                 self.buffers.retain(|b| b.fb != n.fb);
+                if self.buffers.len() >= KEPT { self.buffers.remove(0); }
                 let map = sys::Map::new(n.fd, n.pitch as usize * n.height as usize).map_err(io("map the buffer"))?;
                 self.buffers.push(Buffer { fb: n.fb, name: n.name, pitch: n.pitch as usize, map });
                 return Ok(self.buffers.len() - 1);
@@ -62,6 +65,20 @@ impl Tablet {
             Found::Same | Found::NotNow | Found::Nothing => {}
         }
         Err(Error::WrongDevice(format!("no {W}x{H} picture on the screen (display off?)")))
+    }
+}
+
+/// For the engine: it names a buffer and touches small boxes of it many times a second.
+impl Tablet {
+    /// The kernel's name of the buffer on the screen; None with the display off.
+    pub fn showing(&mut self) -> Option<u32> { let i = self.on_screen().ok()?; Some(self.buffers[i].name) }
+    pub fn held(&self) -> Vec<u32> { self.buffers.iter().map(|b| b.name).collect() }
+    /// The rows of a box, in step with what the graphics chip wrote and, after a change, with what the panel driver reads.
+    pub fn rows(&mut self, name: u32, at: Rect, change: bool, f: &mut dyn FnMut(&mut Picture)) -> bool {
+        let Some(b) = self.buffers.iter_mut().find(|b| b.name == name) else { return false };
+        let pitch = b.pitch;
+        b.map.part(at.y as usize * pitch..(at.y + at.h) as usize * pitch, change, |bytes| f(&mut Picture::new(bytes, pitch)));
+        true
     }
 }
 
