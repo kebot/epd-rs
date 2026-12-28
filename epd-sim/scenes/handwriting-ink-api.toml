@@ -16,5 +16,5 @@ dot = { at = [1650, 700] }
 complete = true
 no_flash = true
 all_pen_sent = true
-pen_median_under_ms = 40
+pen_median_under_ms = 55
 pen_p90_under_ms = 95

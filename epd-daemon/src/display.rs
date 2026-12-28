@@ -140,8 +140,6 @@ pub fn run(mut beat: impl FnMut() -> bool) -> Result<(), String> {
 
         if awake && t - stats_at >= 3.0 { stats_at = t; stats(&e, &g, turns); }
         if busy(&e.pen) || e.touch.down { active_at = t; }
-        // Android turns through three buffers: a wait longer than two pictures would miss some
-        let pause = if !e.screen.on() { if matches!(e.screen, epd_engine::asleep::Screen::Off { .. }) { 0.12 } else { 0.012 } } else if e.pen.down { 0.004 } else if t - active_at < 2.0 || !e.refresh.drawn() { 0.012 } else { 0.04 };
-        g.wait(pause);
+        g.wait(e.pause(t - active_at));
     }
 }

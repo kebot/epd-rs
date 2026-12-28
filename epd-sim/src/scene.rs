@@ -40,15 +40,17 @@ pub struct App {
     pub swing_ms: f64,
     /// Of every other stroke the end shows only this long after the lift; 0: with the rest.
     pub tail_ms: f64,
+    /// From a new picture's announcement to its being drawn, ms: half of them, on the tablet.
+    pub drawing_ms: f64,
     /// Our own notes app: the engine draws the ink, the app adds the finished stroke after the lift.
     pub notes: bool,
 }
 impl Default for App { fn default() -> App { App::plain() } }
 impl App {
     /// An ordinary Android drawing app.
-    pub fn plain() -> App { App { tool: Tool::Ink, shade: 0, width: 5, delay_ms: 34.0, picture_ms: 13.0, swing_ms: 0.0, tail_ms: 0.0, notes: false } }
+    pub fn plain() -> App { App { tool: Tool::Ink, shade: 0, width: 5, delay_ms: 34.0, picture_ms: 13.0, swing_ms: 0.0, tail_ms: 0.0, drawing_ms: 3.5, notes: false } }
     /// Google's Ink API: quicker.
-    pub fn ink_api() -> App { App { delay_ms: 8.0, ..App::plain() } }
+    pub fn ink_api() -> App { App { delay_ms: 8.0, drawing_ms: 9.0, ..App::plain() } }
     /// A quick app whose ink is a dark grey, not black.
     pub fn dark_grey() -> App { App { shade: 30, ..App::plain() } }
     /// Excalidraw in the browser: dark grey, and its ink comes 0.11 to 0.27 s after the pen, in bursts, the end of a stroke often
@@ -93,6 +95,8 @@ pub struct Scene { pub name: String, app: App, page: Vec<Op>, acts: Vec<Act>, co
 
 const SAMPLE_S: f64 = 0.0031; // the pen's own pace
 const START: f64 = 1.1;
+/// The screen shows 40 pictures a second and no more: what an app draws sooner goes into the next one.
+const PICTURE_S: f64 = 0.025;
 /// How much of `swing_ms` one picture after another lags.
 const SWING: [f64; 8] = [0.6, 0.9, 0.5, 0.3, 0.7, 1.0, 0.4, 0.2];
 
@@ -121,6 +125,8 @@ impl Scene {
     pub fn set(mut self, key: &str, v: i32) -> Scene { self.conf.push((key.into(), v)); self }
     /// When in the update call the driver copies the picture: 0 at its start, 1 at its end.
     pub fn copy_at(mut self, part: f64) -> Scene { self.copy_at = part.clamp(0.0, 1.0); self }
+    /// How long the app's pictures take to be drawn, once announced.
+    pub fn drawing_ms(mut self, ms: f64) -> Scene { self.app.drawing_ms = ms; self }
     pub fn celsius(mut self, c: i32) -> Scene { self.celsius = c; self }
 
     /// Something happens that is neither pen nor picture. The Rust engine only.
@@ -186,6 +192,16 @@ impl Scene {
         }
         flips.sort_by(|a, b| a.t.total_cmp(&b.t));
         flips.dedup_by(|b, a| b.t - a.t < 0.005 && { a.ops.append(&mut b.ops); true });   // one picture of the compositor holds both
+        if self.kind == engine::Kind::Rust {
+            let mut slots: Vec<Flip> = vec![];
+            for f in flips {
+                match slots.last_mut() {
+                    Some(last) if f.t <= last.t => last.ops.extend(f.ops),
+                    last => { let t = last.map_or(f.t, |l| f.t.max(l.t + PICTURE_S)); slots.push(Flip { t, ..f }); }
+                }
+            }
+            flips = slots;
+        }
         Story { pen, flips, stalls, end: t, held }
     }
     /// The app's pictures of one stroke.
@@ -234,8 +250,9 @@ impl Scene {
         let Story { pen, flips, stalls, end: last, held } = self.build();
         let mut w = World::new(&self.page, flips, pen.clone());
         w.signals = self.signals();
+        if self.kind == engine::Kind::C { w.third_buffer(); }
         if self.kind == engine::Kind::C && !w.signals.is_empty() { return Err("fingers and signals are for the Rust engine".into()); }
-        (w.copy_at, w.panel.celsius, w.stalls, w.notes) = (self.copy_at, self.celsius, stalls, self.app.notes);
+        (w.copy_at, w.panel.celsius, w.stalls, w.notes, w.drawing_s) = (self.copy_at, self.celsius, stalls, self.app.notes, if self.kind == engine::Kind::Rust { self.app.drawing_ms / 1000.0 } else { 0.0 });   // the C engine knows nothing of it: it is held against what was measured and modelled before
         let end = last + if self.given.is_some() { 0.0 } else { 3.0 };
         let stops: Vec<f64> = stops.iter().map(|ms| START + ms / 1000.0).collect();
         let counters = engine::run(self.kind, &mut w, &self.conf, end, &stops, look)?;
@@ -258,8 +275,7 @@ impl Run {
         let mut drew: Option<Sample> = None;
         let drawn: Vec<(f64, f64)> = samples().map(|s| { let d = *drew.insert(drew.filter(|d| s.kind == Pen::Move && (d.x, d.y) == (s.x, s.y)).unwrap_or(*s)); (s.t, d.t) }).collect();
         let held = |t: f64| { let drew = drawn.iter().find(|d| d.0 == t)?.1; Some(self.held.iter().find(|h| h.0 >= drew - 1e-6)?.1) };
-        let shown = |t: f64| { let h = held(t)? - 1e-6; self.world.shown.iter().copied().find(|v| *v >= h) };
-        self.delays(Some(&shown)).into_iter().zip(samples()).map(|(d, s)| Some(s.t + d? - held(s.t)?)).collect()
+        self.delays(Some(&held)).into_iter().zip(samples()).map(|(d, s)| Some(s.t + d? - held(s.t)?)).collect()
     }
     /// For each pen sample, seconds until the return of an update call that can hold its ink, which is when the tablet's own
     /// log (send_trace) notes it; None: there was none.
@@ -267,7 +283,8 @@ impl Run {
     pub fn delays(&self, held: Option<&dyn Fn(f64) -> Option<f64>>) -> Vec<Option<f64>> {
         self.pen.iter().filter(|s| matches!(s.kind, Pen::Down | Pen::Move)).map(|s| {
             if self.world.notes { return self.updates().iter().find(|u| u.back >= s.t + 0.001 && u.at.has(s.x as usize, s.y as usize)).map(|u| u.back - s.t); }   // as the tablet's own log is read
-            let ready = match held { Some(f) => f(s.t)?, None => { let d = self.held.iter().find(|h| h.0 >= s.t - 1e-6)?.1 - 1e-6; *self.world.shown.iter().find(|v| **v >= d)? } };
+            let up = match held { Some(f) => f(s.t)?, None => self.held.iter().find(|h| h.0 >= s.t - 1e-6)?.1 } - 1e-6;
+            let ready = *self.world.finished.get(self.world.shown.iter().position(|v| *v >= up)?)?;
             self.updates().iter().find(|u| u.copied >= ready && u.at.has(s.x as usize, s.y as usize)).map(|u| u.back - s.t)
         }).collect()
     }

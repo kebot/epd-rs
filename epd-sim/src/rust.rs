@@ -20,9 +20,12 @@ impl Host for World {
     fn sleep_picture(&mut self) -> Option<Vec<u8>> { Some((0..W * H).map(|i| if i / W / 100 % 2 == 0 { 0 } else { 136 }).collect()) }
     fn pen_now(&mut self) -> Option<PenNow> { Some(PenNow { x: self.abs[0], y: self.abs[1], pressure: self.abs[2], near: self.keys[0], down: self.keys[1] }) }
     fn on_screen(&mut self) -> Option<BufferId> { Some(self.front as BufferId) }
+    fn idle(&mut self, seconds: f64) { self.advance(self.now + seconds); }
     fn read(&mut self, buffer: BufferId, at: Rect, f: &mut dyn FnMut(&Picture)) -> bool {
         f(&Picture::new(&mut self.buffers[buffer as usize].px, W as usize * 4));
-        self.advance(self.now + READ_S * (at.w * at.h) as f64 / (W * H) as f64);
+        let (t, took) = (self.now, READ_S * (at.w * at.h) as f64 / (W * H) as f64);
+        if took > 0.003 { self.looks.push((t, took)); }
+        self.advance(t + took);
         true
     }
     /// As on the tablet: the change is made in the processor's cache and written out at the end, in whole lines of 64 bytes, over
@@ -58,9 +61,10 @@ pub fn run(w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look:
     e.start(w);
     w.now = t;   // the first picture was seen before the scene began
     // as on the tablet: a new picture is noticed by its buffer, and after three more the same buffer is back
-    let mut shown = w.front;
+    let (mut shown, mut active) = (w.front, w.now);
     turns(w, end, stops, look, &mut |w, _| {
         let new = std::mem::replace(&mut shown, w.front) != w.front;
+        if new || !w.arrived.is_empty() || !w.queue.is_empty() || !w.touches.is_empty() { active = w.now; }
         while let Some(s) = w.arrived.pop_front() {
             match s {
                 Signal::Touch(..) => unreachable!("these go to touches"),
@@ -75,7 +79,9 @@ pub fn run(w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look:
             }
             e.front(front.clone());
         }
+        let t = w.now;
         e.pass(w, new);
+        e.pause(t - active)
     });
     Ok(COUNTERS.iter().map(|k| (*k, match *k {
         "syn_dropped" => e.pen.lost, "pen_resyncs" => e.pen.found,

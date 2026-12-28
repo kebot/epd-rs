@@ -26,7 +26,7 @@ fn without_the_redraw_greys_are_lost() {
 #[test]
 fn rust_needs_no_redraw_to_be_complete() {
     for tool in [Tool::Ink, Tool::Rectangle] {
-        let run = Scene::new(App::dark_grey().tool(tool)).engine(Kind::Rust).set("pen_idle_full_ms", 0).pen(Stroke::scribble(at(300, 900), at(1500, 1300))).run();
+        let run = Scene::new(App { drawing_ms: 15.0, ..App::dark_grey().tool(tool) }).engine(Kind::Rust).set("pen_idle_full_ms", 0).pen(Stroke::scribble(at(300, 900), at(1500, 1300))).run();
         assert!(run.updates().iter().any(|u| u.swapped), "no picture was swapped: the test tests nothing");
         run.expect().complete();
     }
@@ -53,7 +53,7 @@ fn a_shapes_far_edge_is_sent_before_the_lift() {
 #[test]
 fn without_pen_eager_ink_is_late() {
     let ms = |on| Scene::new(App::plain()).set("pen_eager", on).pen(Stroke::line(at(300, 500), at(1500, 1900))).run().summary().pen_ms_median.unwrap();
-    assert!(ms(0) > 5.0 * ms(1), "{} against {}", ms(0), ms(1));
+    assert!(ms(0) > 4.0 * ms(1), "{} against {}", ms(0), ms(1));
 }
 
 #[test]

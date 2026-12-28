@@ -50,6 +50,8 @@ pub trait Host {
     fn sleep_picture(&mut self) -> Option<Vec<u8>> { None }
     /// The buffer the screen shows now: the one the driver would copy.
     fn on_screen(&mut self) -> Option<BufferId>;
+    /// Does nothing for so many seconds.
+    fn idle(&mut self, _seconds: f64) {}
     /// Looks at a box of a buffer. False if that buffer is gone.
     fn read(&mut self, buffer: BufferId, at: Rect, f: &mut dyn FnMut(&Picture)) -> bool;
     /// Changes a box of a buffer; what was written reaches the driver.
@@ -74,7 +76,8 @@ const OURS: u8 = 0x5a;
 /// it has to be quick.
 const ROWS: u32 = 16;
 
-/// Changes a box of a buffer a few rows at a time, while the screen shows it: Android never draws into the one it shows.
+/// Changes a box of a buffer a few rows at a time, while the screen shows it: once its picture is there, Android draws no more
+/// into that one.
 /// False: the screen went on to another, and the rest was left alone.
 pub fn change_shown(host: &mut dyn Host, buffer: BufferId, at: Rect, f: &mut dyn FnMut(Rect, &mut Picture)) -> bool {
     pieces(at, ROWS).all(|piece| host.on_screen() == Some(buffer) && host.edit(buffer, piece, &mut |p| f(piece, p)))

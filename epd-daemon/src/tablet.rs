@@ -79,6 +79,7 @@ impl Host for Glass {
         PICTURES.iter().filter_map(|p| fs::read(p).ok()).find(|b| b.len() == (W * H) as usize)
     }
     fn on_screen(&mut self) -> Option<BufferId> { self.screen.showing() }
+    fn idle(&mut self, seconds: f64) { std::thread::sleep(std::time::Duration::from_secs_f64(seconds)); }
     fn read(&mut self, buffer: BufferId, at: Rect, f: &mut dyn FnMut(&Picture)) -> bool {
         let t = self.now();
         let ok = self.screen.rows(buffer, at, false, &mut |p| f(p));

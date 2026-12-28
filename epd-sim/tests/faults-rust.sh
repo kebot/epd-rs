@@ -85,4 +85,8 @@ fault same-shade-not-noticed host.rs 's/untouched \&\& back == kept.ours/untouch
 fault changed-in-one-go host.rs 's/const ROWS: u32 = 16;/const ROWS: u32 = 1860;/' &
 fault no-second-look engine.rs 's/const ROUND_S: f64 = 0.03;/const ROUND_S: f64 = 1e9;/' &
 wait
+fault looked-at-before-it-is-drawn engine.rs 's/const DRAWN_S: f64 = 0.016;/const DRAWN_S: f64 = 0.0;/' &
+fault looks-for-ever engine.rs 's/self.worked = host.now() - t;/self.worked = 1.0;/' &
+fault changed-while-it-is-drawn engine.rs 's/ host.idle(PAGE_DRAWN_S); / /' &
+wait
 [ ! -s "$tmp/bad" ] && echo "every fault was caught"

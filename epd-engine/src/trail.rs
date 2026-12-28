@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The tiles the pen passed, waiting for the app's ink. An app may show it at once or half a second later, in bursts, some
 //! pixels beside the pen; so each of these tiles is looked at with every new picture, and goes when it looks different.
-use crate::{area::{Cells, TILE, TILES_X, TILES_Y}, host::Host};
+use crate::{area::{Cells, TILE, TILES_X, TILES_Y}, host::{BufferId, Host}};
 use epd_hal::{Picture, Rect};
 
 /// Ink that has not come by then is left to the clean-up.
 pub const WAIT_S: f64 = 1.0;
 
 const BLANK: u64 = 0;
-/// Stands for a tile's picture in the 16 levels the driver tells apart; `BLANK` if all of it is white.
-fn look(p: &Picture, at: Rect) -> u64 {
-    (at.y..at.y + at.h).flat_map(|y| p.row(at.x, y, at.w).as_chunks::<4>().0).fold(BLANK, |h, px| {
+/// Stands for a tile's picture in the 16 levels the driver tells apart; `BLANK` if all of it is white. `before`: what stands for
+/// the rows above.
+fn look(p: &Picture, at: Rect, before: u64) -> u64 {
+    (at.y..at.y + at.h).flat_map(|y| p.row(at.x, y, at.w).as_chunks::<4>().0).fold(before, |h, px| {
         let ink = 15 - (px[0] as u64 + 2 * px[1] as u64 + px[2] as u64) / 64;
         (h ^ ink).wrapping_mul(0x9e3779b97f4a7c15).rotate_left(23)
     })
@@ -23,6 +24,8 @@ struct Waiting {
     new: bool,
     /// As last looked at. None: not known to be on the panel, so it goes with the next picture whatever it looks like.
     seen: Option<u64>,
+    /// As last found in each of Android's buffers.
+    held: Vec<(BufferId, u64)>,
 }
 
 /// All tiles of the panel, row by row; Some: waited for.
@@ -39,7 +42,7 @@ impl Trail {
     pub fn is_near(&self, x: usize, y: usize) -> bool { Cells::one(x, y).grown(TILES_X, TILES_Y).iter().any(|(x, y)| self.holds(x, y)) }
     /// The pen drew in this box.
     pub fn passed(&mut self, r: Rect, t: f64) {
-        for (x, y) in Cells::of(r, TILE).iter() { self.tiles[i(x, y)].get_or_insert(Waiting { t, new: true, seen: None }).t = t; }
+        for (x, y) in Cells::of(r, TILE).iter() { self.tiles[i(x, y)].get_or_insert(Waiting { t, new: true, seen: None, held: vec![] }).t = t; }
     }
     /// Remembers which of the tiles the pen just came to are blank: they need not go before something is there. What is in the
     /// others may be old, or a quick app's new ink.
@@ -58,9 +61,34 @@ impl Trail {
         }
         (0..goes.len()).filter(|k| goes[*k]).map(|k| (k % TILES_X, k / TILES_X)).collect()
     }
+    /// Did any of the tiles change in the buffer on the screen since it was last looked at? Android names a buffer first and draws
+    /// into it then.
+    pub fn redrawn(&mut self, host: &mut dyn Host) -> bool {
+        let Some(buffer) = host.on_screen() else { return false };
+        let mut any = false;
+        // One row in four: a page full of strokes takes several ms to read, and this is done two or three times for each picture.
+        self.rows_at(host, buffer, 4, |w, now| match w.held.iter_mut().find(|h| h.0 == buffer) {
+            Some(h) => any |= std::mem::replace(&mut h.1, now) != now,
+            None => { if w.held.len() > 3 { w.held.remove(0); } w.held.push((buffer, now)); }
+        });
+        any
+    }
     /// What the panel got there is not known. False: the tile is not waited for.
     pub fn unsure(&mut self, x: usize, y: usize) -> bool { self.tiles[i(x, y)].as_mut().map(|w| w.seen = None).is_some() }
 
+    /// As `look_at`, some rows of all the tiles.
+    fn rows_at(&mut self, host: &mut dyn Host, buffer: BufferId, every: u32, mut then: impl FnMut(&mut Waiting, u64)) {
+        for ty in 0..TILES_Y {
+            let mut some: Vec<_> = self.tiles[i(0, ty)..i(0, ty) + TILES_X].iter_mut().enumerate().filter_map(|(x, w)| Some((x, w.as_mut()?, BLANK))).collect();
+            for run in some.chunk_by_mut(|a, b| a.0 + 1 == b.0) {
+                let at = Cells { l: run[0].0, t: ty, r: run[run.len() - 1].0, b: ty }.pixels(TILE);
+                for y in (at.y..at.y + at.h).step_by(every as usize) {
+                    host.read(buffer, Rect { y, h: 1, ..at }, &mut |p| for (x, _, sum) in run.iter_mut() { let c = Cells::one(*x, ty).pixels(TILE); *sum = look(p, Rect { y, h: 1, ..c }, *sum); });
+                }
+            }
+            for (_, w, sum) in some { then(w, sum); }
+        }
+    }
     /// Tiles side by side are read in one go.
     fn look_at(&mut self, host: &mut dyn Host, which: impl Fn(&Waiting) -> bool, mut then: impl FnMut((usize, usize), &mut Waiting, u64)) {
         let mut some: Vec<_> = self.tiles.iter_mut().enumerate().filter_map(|(k, w)| Some((k % TILES_X, k / TILES_X, w.as_mut().filter(|w| which(w))?))).collect();
@@ -68,7 +96,7 @@ impl Trail {
         let Some(buffer) = host.on_screen() else { return };
         for run in some.chunk_by_mut(|a, b| (a.0 + 1, a.1) == (b.0, b.1)) {
             let at = Cells { l: run[0].0, t: run[0].1, r: run[run.len() - 1].0, b: run[0].1 }.pixels(TILE);
-            host.read(buffer, at, &mut |p| for (x, y, w) in run.iter_mut() { let now = look(p, Cells::one(*x, *y).pixels(TILE)); then((*x, *y), w, now); });
+            host.read(buffer, at, &mut |p| for (x, y, w) in run.iter_mut() { let now = look(p, Cells::one(*x, *y).pixels(TILE), BLANK); then((*x, *y), w, now); });
         }
     }
 }

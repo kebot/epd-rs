@@ -79,6 +79,8 @@ impl Follow {
         }
         rows >= PAGE_ROWS
     }
+    /// See `Trail::redrawn`.
+    pub fn redrawn(&mut self, host: &mut dyn Host) -> bool { self.trail.redrawn(host) }
     /// After the pen's points, before the next picture is looked at.
     pub fn arrive(&mut self, host: &mut dyn Host) { self.trail.arrive(host); }
     /// What a fast update left there is not known: it goes again.

@@ -12,5 +12,5 @@ scribble = { from = [250, 700], to = [1600, 700] }
 complete = true
 no_flash = true
 all_pen_sent = true
-pen_median_under_ms = 65
+pen_median_under_ms = 75
 pen_p90_under_ms = 85

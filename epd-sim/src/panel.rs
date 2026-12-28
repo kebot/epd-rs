@@ -41,6 +41,8 @@ pub const RULES: &[Rule] = &[
 pub struct Rect { pub x: usize, pub y: usize, pub w: usize, pub h: usize }
 impl Rect {
     pub fn has(&self, x: usize, y: usize) -> bool { x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h }
+    /// The box round both.
+    pub fn with(self, o: Rect) -> Rect { let (x, y) = (self.x.min(o.x), self.y.min(o.y)); Rect { x, y, w: (self.x + self.w).max(o.x + o.w) - x, h: (self.y + self.h).max(o.y + o.h) - y } }
 }
 
 /// One update, as the driver took it. `at` is a panel box.

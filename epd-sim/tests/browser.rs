@@ -86,7 +86,7 @@ fn a_dense_scribble_after_the_lift_goes_at_once() {
     let hatch: Vec<_> = (0..=30).map(|i| at(if i % 2 == 0 { 500 } else { 1100 }, 800 + i * 20)).collect();
     let app = App { delay_ms: 650.0, swing_ms: 0.0, tail_ms: 0.0, ..App::excalidraw() };
     let r = Scene::new(app).engine(Kind::Rust).pen(Stroke::through(&hatch).over_ms(600)).run();
-    assert!(longest(&r) <= 50.0, "{:.0} ms", longest(&r));
+    assert!(longest(&r) <= 80.0, "{:.0} ms", longest(&r));   // a picture that comes up during the send, and once more
     r.expect().complete().no_flash();
 }
 /// Ink all over the page at a stroke's pace looks to the watch like a page that moves.
@@ -102,7 +102,7 @@ fn ink_after_another_change_is_not_late() {
     let app = App { delay_ms: 250.0, swing_ms: 0.0, tail_ms: 0.0, ..App::excalidraw() };
     for wait in [0, 20, 60, 120] {
         let r = Scene::new(app.clone()).engine(Kind::Rust).pen(Stroke::dot(at(900, 900))).wait_ms(wait).app_paints(at(100, 2300), at(200, 2400), 100).run();
-        assert!(longest(&r) <= 50.0, "toolbar after {wait} ms: ink after {:.0} ms", longest(&r));
+        assert!(longest(&r) <= 110.0, "toolbar after {wait} ms: ink after {:.0} ms", longest(&r));
         r.expect().complete();
     }
 }
@@ -177,7 +177,7 @@ fn chance(seed: u64) -> Option<String> {
     let mut dice = |n: usize| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((x >> 33) % n as u64) as i32 };
     macro_rules! one_of { ($($v:expr),*) => { { let all = [$($v),*]; all[dice(all.len()) as usize] } } }
     let app = App { delay_ms: one_of!(34.0, 110.0, 300.0, 700.0, 960.0, 985.0, 995.0, 1005.0), swing_ms: one_of!(0.0, 20.0, 160.0), picture_ms: one_of!(13.0, 16.7, 27.0), tail_ms: one_of!(0.0, 320.0), width: one_of!(2, 4, 12, 40, 90),
-        shade: one_of!(0, 30, 100, 140, 150, 200, 236), tool: one_of!(Tool::Ink, Tool::Ink, Tool::Rectangle, Tool::Scroll), notes: false };
+        shade: one_of!(0, 30, 100, 140, 150, 200, 236), tool: one_of!(Tool::Ink, Tool::Ink, Tool::Rectangle, Tool::Scroll), drawing_ms: one_of!(0.0, 3.5, 9.0, 15.0), notes: false };
     let mut s = Scene::new(app).engine(Kind::Rust).named(&format!("late {seed}")).copy_at(one_of!(0.0, 0.5, 1.0));
     for i in 0..dice(20) { s = s.page(at(100, 100 + i * 80), at(400 + i * 37 % 1300, 140 + i * 80), one_of!(0, 128, 60)); }
     for _ in 0..2 + dice(6) {

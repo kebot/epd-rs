@@ -41,6 +41,13 @@ pub struct World {
     pub signals: VecDeque<(f64, Signal)>, pub(crate) arrived: VecDeque<Signal>, pub(crate) touches: VecDeque<(f64, u16, u16, i32)>,
     /// (time the picture came up, how many flips are in it)
     pub shown: Vec<f64>,
+    /// When each of them was finished. The screen names a buffer first; the graphics chip draws the picture into it only then
+    /// (measured with the engine stopped, 2026-12-28: every one of 130 pictures). Until then it holds the picture before the last.
+    pub finished: Vec<f64>, pub drawing_s: f64, unfinished: Option<f64>,
+    /// All that was ever drawn: an app draws its page anew in every picture, over whatever the engine left there.
+    drawn_in: Option<Rect>,
+    /// Each look at the whole picture, or a good part of it: when, and how long it took.
+    pub looks: Vec<(f64, f64)>,
     /// Moments the engine does nothing at all (seconds from, to): a screenshot holding its loop.
     pub stalls: Vec<(f64, f64)>,
 }
@@ -85,15 +92,17 @@ impl World {
         let mut px = vec![255u8; W * H * 4];
         for op in page { apply(&mut px, op); }
         let luma: Vec<u8> = px.as_chunks::<4>().0.iter().map(|p| p[1]).collect();
-        World { now: 1.0, panel: Panel::new(&luma), copy_at: 1.0, notes: false, buffers: (0..3).map(|_| Buffer { px: px.clone(), stale: vec![] }).collect(), picture: px, front: 0, id: 1, flips, next_flip: 0, pen, next_pen: 0,
-            queue: VecDeque::new(), abs: [-1, -1, 0], keys: [false; 2], lost: 0, signals: VecDeque::new(), arrived: VecDeque::new(), touches: VecDeque::new(), shown: vec![], stalls: vec![] }
+        World { now: 1.0, panel: Panel::new(&luma), copy_at: 1.0, notes: false, buffers: (0..2).map(|_| Buffer { px: px.clone(), stale: vec![] }).collect(), picture: px, front: 0, id: 1, flips, next_flip: 0, pen, next_pen: 0,
+            queue: VecDeque::new(), abs: [-1, -1, 0], keys: [false; 2], lost: 0, signals: VecDeque::new(), arrived: VecDeque::new(), touches: VecDeque::new(), shown: vec![], finished: vec![], drawing_s: 0.0, unfinished: None, drawn_in: None, looks: vec![], stalls: vec![] }
     }
+    /// The model the C engine was held against has three buffers.
+    pub(crate) fn third_buffer(&mut self) { self.buffers.push(Buffer { px: self.picture.clone(), stale: vec![] }); }
     /// The app's own picture there: what the glass ought to show.
     pub fn luma(&self, x: usize, y: usize) -> u8 { self.picture[(y * W + x) * 4 + 1] }
     pub fn picture_id(&self) -> u32 { self.id }
     pub(crate) fn next_event(&self) -> f64 {
         let f = self.flips.get(self.next_flip).map_or(f64::MAX, |f| f.t);
-        let f = self.signals.front().map_or(f, |s| s.0.min(f));
+        let f = self.signals.front().map_or(f, |s| s.0.min(f)).min(self.unfinished.unwrap_or(f64::MAX));
         self.pen.get(self.next_pen).map_or(f, |p| p.t.min(f))
     }
     /// Time passes: the pen moves on, the app shows its pictures, the panel drives.
@@ -102,7 +111,8 @@ impl World {
             let t = self.next_event();
             if t > to { break; }
             self.now = self.now.max(t);
-            if self.pen.get(self.next_pen).is_some_and(|p| p.t <= t) { let s = self.pen[self.next_pen]; self.next_pen += 1; self.pen_event(s); }
+            if self.unfinished.is_some_and(|u| u <= t) { self.finish(); }
+            else if self.pen.get(self.next_pen).is_some_and(|p| p.t <= t) { let s = self.pen[self.next_pen]; self.next_pen += 1; self.pen_event(s); }
             else if self.signals.front().is_some_and(|s| s.0 <= t) { match self.signals.pop_front().unwrap() { (t, Signal::Touch(k, c, v)) => self.touches.push_back((t, k, c, v)), (_, s) => self.arrived.push_back(s) } }
             else { self.flip(); }
         }
@@ -110,13 +120,22 @@ impl World {
         self.panel.settle_to(self.now);
     }
     fn flip(&mut self) {
-        for op in &self.flips[self.next_flip].ops { apply(&mut self.picture, op); if let Some(r) = touched(op) { for b in &mut self.buffers { b.stale.push(r) } } }
+        if self.unfinished.is_some() { self.finish(); }   // the chip draws one after the other
+        for op in &self.flips[self.next_flip].ops { apply(&mut self.picture, op); if let Some(r) = touched(op) { self.drawn_in = Some(self.drawn_in.map_or(r, |a| a.with(r))); for b in &mut self.buffers { b.stale.push(r) } } }
         self.next_flip += 1;
         self.front = (self.front + 1) % self.buffers.len();
-        let b = &mut self.buffers[self.front];
-        for r in b.stale.drain(..) { for y in r.y..r.y + r.h { let k = (y * W + r.x) * 4..(y * W + r.x + r.w) * 4; b.px[k.clone()].copy_from_slice(&self.picture[k]); } }
         self.id += 1;
         self.shown.push(self.now);
+        self.unfinished = Some(self.now + self.drawing_s);
+        if self.drawing_s == 0.0 { self.finish(); }
+    }
+    /// The picture is in its buffer.
+    fn finish(&mut self) {
+        let b = &mut self.buffers[self.front];
+        if self.drawing_s > 0.0 { b.stale.clear(); b.stale.extend(self.drawn_in); }
+        for r in b.stale.drain(..) { for y in r.y..r.y + r.h { let k = (y * W + r.x) * 4..(y * W + r.x + r.w) * 4; b.px[k.clone()].copy_from_slice(&self.picture[k]); } }
+        self.unfinished = None;
+        self.finished.push(self.now);
     }
     /// The update call: it copies the picture on the screen and holds its caller meanwhile. False: not a box on the panel.
     pub fn update(&mut self, at: Rect, wave: u8, full: bool, why: Why) -> bool {
@@ -196,14 +215,14 @@ pub fn run(kind: Kind, w: &mut World, conf: &[(String, i32)], end: f64, stops: &
 }
 
 /// One turn after the other, time passing between them where the engine spent none.
-pub(crate) fn turns(w: &mut World, end: f64, stops: &[f64], look: &mut dyn FnMut(&World), pass: &mut dyn FnMut(&mut World, bool)) {
+pub(crate) fn turns(w: &mut World, end: f64, stops: &[f64], look: &mut dyn FnMut(&World), pass: &mut dyn FnMut(&mut World, bool) -> f64) {
     let (mut seen, mut stop, mut stalls) = (w.id, 0, w.stalls.clone());
     while w.now < end {
         if let Some(k) = stalls.iter().position(|s| s.0 <= w.now) { let s = stalls.remove(k); w.advance(s.1); }
         let (t, new) = (w.now, w.id != seen);
         seen = w.id;
-        pass(w, new);
-        if w.now == t { let next = w.next_event().min(t + 0.008).max(t + 0.0005); w.advance(next); }
+        let pause = pass(w, new);
+        if w.now == t { let next = w.next_event().min(t + pause).max(t + 0.0005); w.advance(next); }
         while stop < stops.len() && stops[stop] <= w.now { look(w); stop += 1; }
     }
     let rest = w.panel.at_rest(); w.advance(rest);   // what is under way still lands
@@ -215,6 +234,6 @@ fn run_c(w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look: &
     unsafe { WORLD = w; sim_start(W as i32, H as i32, (*WORLD).notes as i32); }
     for (k, v) in conf { if unsafe { sim_set(CString::new(k.as_str()).unwrap().as_ptr(), *v) } == 0 { return Err(unknown(k)); } }
     // inside a pass the world is reached through WORLD only
-    turns(w, end, stops, look, &mut |w, new| unsafe { WORLD = w; sim_pass(new as i32) });
+    turns(w, end, stops, look, &mut |w, new| unsafe { WORLD = w; sim_pass(new as i32); 0.008 });
     Ok(COUNTERS.iter().map(|k| (*k, unsafe { sim_counter(CString::new(*k).unwrap().as_ptr()) })).collect())
 }

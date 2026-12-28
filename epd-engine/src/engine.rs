@@ -64,7 +64,9 @@ pub struct Engine {
     /// The buffer last compared; None: another picture came meanwhile.
     compared: Option<BufferId>,
     /// When the last turn began, and whether all it did was to look at the screen and find nothing.
-    turn_at: f64, only_looked: bool,
+    worked: f64, only_looked: bool,
+    /// Android named another buffer, and draws its picture into it now.
+    drawing: Option<Drawing>,
 }
 
 fn paint(p: &mut Picture, at: Rect, grey: &[u8]) {
@@ -72,9 +74,18 @@ fn paint(p: &mut Picture, at: Rect, grey: &[u8]) {
 }
 /// A tapped row's shade belongs to the tap this long.
 const ROW_AFTER_TAP_S: f64 = 0.8;
-/// Android turns through three buffers, and a new picture is noticed by its buffer. After a turn longer than this, which is any
+/// Android turns through two or three buffers, and a new picture is noticed by its buffer. After a turn longer than this, which is any
 /// that looked at the whole screen and sent something, the same one may be back with another picture in it.
 const ROUND_S: f64 = 0.03;
+/// Android names the buffer of its next picture first, and the graphics chip draws into it only then: 3 ms later in a plain app,
+/// 9 with Google's Ink API, 15 at the most (130 pictures, 2026-12-28). Before that the buffer holds the picture before the last,
+/// without the newest ink. So its ink is waited for; after so long there was none.
+const DRAWN_S: f64 = 0.016;
+/// The same for everything but ink: ordinary apps' pictures were drawn after 6 ms at the most.
+const PAGE_DRAWN_S: f64 = 0.008;
+/// Between two turns while nothing happens.
+const IDLE_S: f64 = 0.04;
+struct Drawing { since: f64, changed: bool }
 /// Writing goes on after a shorter rest than this.
 const DRY_S: f64 = 0.3;
 
@@ -88,7 +99,7 @@ fn black_white(at: Rect, p: &mut Picture) {
 impl Engine {
     pub fn new(config: Config, digitizer: Digitizer) -> Engine {
         Engine { config, front: Front::default(), pen: Pen::new(digitizer), touch: Touch::default(), ink: Ink::new(), tiles: Tiles::new(), follow: Follow::new(), redraw: Redraw::default(), refresh: Refresh::new(), asks: Asks::default(), screen: Screen::On,
-            watch: Watch::new(), sent_at: 0.0, strokes_in: String::new(), inking: false, first: false, penned: false, asked_fast: false, dry: Region::default(), compared: None, turn_at: f64::MAX, only_looked: false }
+            watch: Watch::new(), sent_at: 0.0, strokes_in: String::new(), inking: false, first: false, penned: false, asked_fast: false, dry: Region::default(), compared: None, worked: 0.0, only_looked: false, drawing: None }
     }
     /// The picture on the screen counts as drawn.
     pub fn start(&mut self, host: &mut dyn Host) { self.known(host); }
@@ -107,31 +118,40 @@ impl Engine {
     pub fn pass(&mut self, host: &mut dyn Host, new_picture: bool) {
         let t = host.now();
         // not after a mere look: that takes long too, and would call for the next one for ever
-        if t - self.turn_at > ROUND_S && !std::mem::take(&mut self.only_looked) { self.refresh.look_again(t); }
-        self.turn_at = t;
+        if self.worked > ROUND_S && !std::mem::take(&mut self.only_looked) { self.refresh.look_again(t); }
+        self.turn(host, t, new_picture);
+        self.worked = host.now() - t;
+    }
+    fn turn(&mut self, host: &mut dyn Host, t: f64, new_picture: bool) {
         while let Some(e) = host.touch_event() { self.touch.event(e, t); }
         self.touch.gone(t);
         if !self.screen.on() { self.sleeping(host, t, new_picture); return; }
         self.ink.lead_ms = self.config.predict_ms;
         self.read_pen(host, t);
         self.follow.arrive(host);
-        let fresh = self.follow.fresh(t) || (self.asked_fast && new_picture);
+        if new_picture { self.refresh.picture(t, &self.now(t)); self.drawing = (self.follows() && self.follow.quick(t)).then_some(Drawing { since: t, changed: false }); }
+        let mut drawn = new_picture;
+        if let Some(d) = &mut self.drawing {
+            let more = self.follow.redrawn(host);
+            drawn = (d.changed && !more) || t - d.since >= DRAWN_S;   // begun, and nothing came since the last turn
+            d.changed |= more;
+            if drawn { self.drawing = None; }
+        }
+        let fresh = self.drawing.is_none() && (self.follow.fresh(t) || (self.asked_fast && new_picture));
         if self.flush(host, t, fresh) > 0 && fresh { self.asked_fast = false; }
-        if new_picture {
-            self.refresh.picture(t, &self.now(t));
+        if drawn {
             if self.follows() && !self.pen.down && ((self.touch.down && self.touch.dragged) || self.follow.opens_page(t, host, &self.watch)) { self.follow.no_ink(&mut self.tiles); self.penned = false; }
             if self.follows() {
                 self.follow.picture(t, host, &mut self.tiles);
                 self.flush(host, t, true);
             }
         }
-        if self.follows() {
+        if self.follows() && self.drawing.is_none() {
             let moved = self.pen.down.then(|| self.pen.began.zip(self.pen.at).map_or((0, 0), |(a, b)| ((b.0 - a.0) / SUB, (b.1 - a.1) / SUB)));
-            self.follow.look(t, self.refresh.last_picture(), moved, host, &mut self.watch, &mut self.tiles, &mut self.refresh.owed);
+            self.follow.look(t, if drawn { t } else { self.refresh.last_picture() }, moved, host, &mut self.watch, &mut self.tiles, &mut self.refresh.owed);
         }
         self.refresh.tapped(self.touch.taps, self.front.style);
-        self.answer(host);
-        self.show(host);
+        if t - self.refresh.last_picture() >= PAGE_DRAWN_S { self.answer(host); self.show(host); }
         if self.strokes_in != self.front.app { for white in self.redraw.forget(&mut self.tiles) { self.refresh.owed.add(white); } }
         let t = host.now();
         let quiet = Quiet { since_pen: t - self.pen.seen_at, since_picture: t - self.refresh.last_picture(), pen_down: self.pen.down, finger: self.touch.down, drawn: self.refresh.drawn() };
@@ -140,6 +160,17 @@ impl Engine {
         }
     }
 
+    /// How long the loop may wait for the pen or a finger. `idle`: seconds since anything happened.
+    pub fn pause(&self, idle: f64) -> f64 {
+        match self.screen {
+            Screen::On if self.drawing.is_some() => 0.001,
+            Screen::On if self.pen.down => 0.004,
+            Screen::On if idle < 2.0 || !self.refresh.drawn() => 0.012,
+            Screen::On => IDLE_S,   // Android turns through its buffers: a wait longer than two pictures would miss some
+            Screen::Off { .. } => 0.12,
+            _ => 0.012,
+        }
+    }
     fn now(&self, t: f64) -> Now {
         let (p, f) = (&self.pen, &self.touch);
         Now { style: self.front.style, locked: self.front.locked, typing: self.front.typing, pen_down: p.down, pen_up_at: p.up_at, penned: self.penned, inking: self.front.pad.is_some() && self.penned,
@@ -179,6 +210,9 @@ impl Engine {
             Due::Show => (Request::fast(Rect::ALL), Why::Live),
             Due::Clean => { self.known(host); (Request { mode: Mode::Full, ..Request::quality(Rect::ALL) }, Why::Clean) }
         };
+        // Other pictures were named during the look, one or two, so that the buffer may even be the same again; and the last one may
+        // be drawn just now. A change made meanwhile would leave old pixels in it.
+        if request.wave == Wave::Fast && due != Due::Show { host.idle(PAGE_DRAWN_S); }
         let t = host.now();
         let taken = if request.wave == Wave::Fast {
             let sent = send_prepared(host, request, why, &mut |piece, p| black_white(piece, p));
