@@ -30,6 +30,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "epd-daemon"
+version = "0.1.0"
+dependencies = [
+ "epd-engine",
+ "epd-hal",
+]
+
+[[package]]
 name = "epd-engine"
 version = "0.1.0"
 dependencies = [

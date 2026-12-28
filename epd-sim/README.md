@@ -1,10 +1,10 @@
 # epd-sim
 
-The Go 10.3's display engine on your computer. It runs the **real functions of `tools/epdbridge/cleanbuild/epdbridge.c`**, cut
+The Go 10.3's display engine on your computer. It runs the **real functions of `../epdbridge/cleanbuild/epdbridge.c`**, cut
 out at build time, against a model of the closed panel driver and the panel. A test takes milliseconds and needs no tablet.
 
 ```sh
-cd tools/epd-sim
+cd epd-sim
 cargo test                    # everything, about a second
 cargo run -- test             # the scenes in scenes/
 cargo run -- help             # epdctl: run, explain, render, view, replay, model

@@ -6,7 +6,7 @@
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd); tools=$(dirname "$here"); tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export EPD_ENGINE_C="$tools/epdbridge/cleanbuild/epdbridge.c" EPD_ENGINE=rust
-copy() { mkdir "$1"; for c in epd-hal epd-engine epd-sim; do mkdir "$1/$c"; (cd "$tools/$c" && tar cf - --exclude ./target .) | tar xf - -C "$1/$c"; done; mkdir -p "$1/epdbridge"; ln -s "$tools/epdbridge/cleanbuild" "$1/epdbridge/cleanbuild"; }
+copy() { mkdir "$1"; cp "$tools/Cargo.toml" "$tools/Cargo.lock" "$1/"; for c in epd-hal epd-engine epd-daemon epd-sim; do mkdir "$1/$c"; (cd "$tools/$c" && tar cf - --exclude ./target .) | tar xf - -C "$1/$c"; done; mkdir -p "$1/epdbridge"; ln -s "$tools/epdbridge/cleanbuild" "$1/epdbridge/cleanbuild"; }
 check() { CARGO_TARGET_DIR="$2" limit 90 cargo test --no-fail-fast --manifest-path "$1/epd-engine/Cargo.toml" && a=0 || a=1; CARGO_TARGET_DIR="$2" limit 90 cargo test --no-fail-fast --manifest-path "$1/epd-sim/Cargo.toml" && [ $a = 0 ]; }
 only=" $* "
 # a command with a limit in seconds; its children go with it

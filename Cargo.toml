@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["epd-hal", "epd-engine", "epd-daemon", "epd-sim"]
+
+[profile.dev]
+opt-level = 2
+
+[profile.release]
+strip = true
+lto = true

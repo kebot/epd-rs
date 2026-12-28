@@ -8,5 +8,5 @@ out=${1:?an output folder}; here=$(cd "$(dirname "$0")" && pwd); mkdir -p "$out"
 tool=$(find "$NDK/toolchains/llvm/prebuilt" -mindepth 1 -maxdepth 1 | head -1)
 export NDK CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tool/bin/aarch64-linux-android30-clang"
 cargo build --quiet --release --locked --target aarch64-linux-android --manifest-path "$here/Cargo.toml"
-cp "$here/target/aarch64-linux-android/release/epdbridge" "$out/epdbridge"
+cp "$here/../target/aarch64-linux-android/release/epdbridge" "$out/epdbridge"
 sh "$here/../epdbridge/build-go103.sh" "$out/epdbridge-c"

@@ -13,7 +13,3 @@ path = "src/main.rs"
 [dependencies]
 epd-hal = { path = "../epd-hal" }
 epd-engine = { path = "../epd-engine" }
-
-[profile.release]
-strip = true
-lto = true

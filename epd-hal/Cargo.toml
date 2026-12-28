@@ -20,7 +20,3 @@ engine = []
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 libc = "0.2"
-
-[profile.release]
-strip = true
-lto = true

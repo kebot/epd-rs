@@ -46,7 +46,7 @@ fn func(lines: &[&str], name: &str) -> Option<(usize, usize)> {
 
 fn main() {
     let here = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let clean = here.join("../epdbridge/cleanbuild").canonicalize().expect("tools/epdbridge/cleanbuild");
+    let clean = here.join("../epdbridge/cleanbuild").canonicalize().expect("epdbridge/cleanbuild");
     let src = env::var("EPD_ENGINE_C").map(PathBuf::from).unwrap_or(clean.join("epdbridge.c"));
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=EPD_ENGINE_C");
@@ -58,7 +58,7 @@ fn main() {
     let lines: Vec<&str> = text.lines().collect();
     let other = env::var_os("EPD_ENGINE_C").is_some();
     let gone = |what: &str| -> ! {
-        panic!("{what} is not in {} any more. Was it renamed? Then change VARS or FUNCS in tools/epd-sim/build.rs.", src.display())
+        panic!("{what} is not in {} any more. Was it renamed? Then change VARS or FUNCS in epd-sim/build.rs.", src.display())
     };
     let (mut state, mut code, mut seen) = (String::new(), String::new(), HashSet::new());
     for v in VARS {
