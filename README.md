@@ -4,6 +4,8 @@ An E Ink display engine in Rust, and a simulator to test it without a device. It
 which waveform: ink at once, scrolling fast, greys when the page rests. Runs on the Boox Go 10.3 (Gen 1) under
 [BookedOS](https://bookedos.dev), for whose C engine it was written as a replacement.
 
+[How Fast Ink works](docs/fast-ink.md) follows a stroke from the stylus to the panel and explains why Notes and third-party apps take different paths.
+
 | Crate | What it is |
 |---|---|
 | [`epd-engine`](epd-engine/README.md) | The engine: the decisions. No system calls, no `unsafe`; the device is behind the trait `host::Host` |
@@ -23,6 +25,8 @@ Implement `epd_engine::host::Host` for your device. `epd-daemon/src/tablet.rs` i
 The panel's size and block sizes are the Go 10.3's; another device needs changes in `epd-hal`.
 
 ## Test it
+
+The [Go 10.3 benchmark](benchmark/README.md) measures display update timing on the tablet. You can also analyze the saved runs offline.
 
 ```sh
 cargo test                              # everything, about half a minute; needs a C compiler
