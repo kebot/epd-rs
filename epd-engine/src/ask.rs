@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What our own apps ask for: they know when a page is finished, the engine can only guess. Boxes asked for together go as one.
 use crate::area::{common, union};
-use epd_hal::{Rect, H, W};
+use crate::{Rect, H, W};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ask {

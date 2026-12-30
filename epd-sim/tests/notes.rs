@@ -38,7 +38,7 @@ fn the_engines_own_line_is_whole() {
 #[test]
 fn the_tail_ahead_of_the_pen_stays_short_and_goes() {
     let run = Scene::new(App { delay_ms: 2000.0, ..App::notes() }).pen(zigzag()).run();
-    assert!(run.counter("predict_draws") > 50, "no tail was drawn: the test tests nothing");
+    assert!(run.counter("pred_draws") > 50, "no tail was drawn: the test tests nothing");
     let path: Vec<(i32, i32)> = run.pen.iter().map(|p| (p.x, p.y)).collect();
     let far = |x: usize, y: usize| path.iter().all(|p| (p.0 - x as i32).pow(2) + (p.1 - y as i32).pow(2) > 14 * 14);
     let stop = [900.0, 1100.0, 1650.0];

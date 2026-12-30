@@ -3,7 +3,7 @@
 //! strokes, and is stamped into whichever buffer is on the screen right before each send. A short tail runs ahead of the pen;
 //! it lives only in the buffers and is taken back.
 use crate::{area::{around, common, union, Region}, host::BufferId};
-use epd_hal::{Picture, Rect, H, W};
+use crate::{Picture, Rect, H, W};
 use std::collections::HashMap;
 
 /// Pen positions here are in quarter pixels.
@@ -182,7 +182,7 @@ impl Ink {
         let live = self.tail.as_ref().map(|t| t.id);
         // Another buffer's old tail is forgotten: Android draws that buffer anew before it shows it again, and an old grey
         // written later could cover something newer.
-        self.under.retain(|k, v| { if Some(v.1) == live { return true; } if k.0 == buffer { p.set(k.1, k.2, v.0); } false });
+        self.under.retain(|k, v| { if Some(v.1) == live { return true; } else if k.0 == buffer { p.set(k.1, k.2, v.0); } false });
         if let Some(r) = self.inked.get().and_then(|i| common(i, at)) {
             for y in r.y..r.y + r.h {
                 let mask = &self.mask[(y * W + r.x) as usize..][..r.w as usize];

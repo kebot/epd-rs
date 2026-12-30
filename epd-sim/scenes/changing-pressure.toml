@@ -1,0 +1,12 @@
+about = "Alternate heavy and light pressure across six segments. Check first-use errors and corrections when a pressure level returns."
+app = "plain"
+delay_ms = 100
+pressure = "alternating"
+
+[[do]]
+stroke = { through = [[350, 650], [1450, 650]], ms = 700 }
+
+[expect]
+complete = true
+no_flash = true
+all_pen_sent = true

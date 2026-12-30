@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Boxes, and the two grids laid over the panel: tiles (32 pixels, what the pen is sent in) and blocks (8, what is compared).
-use epd_hal::{Rect, H, W};
+use crate::{Rect, H, W};
 
 /// The box round a and b, both ends included, grown by `pad` and cut to the panel.
 pub fn around(a: (i32, i32), b: (i32, i32), pad: i32) -> Option<Rect> {
@@ -43,7 +43,7 @@ impl Cells {
     pub const fn one(x: usize, y: usize) -> Cells { Cells { l: x, t: y, r: x, b: y } }
     /// The cells of `side` pixels a box touches.
     pub fn of(r: Rect, side: u32) -> Cells { Cells { l: (r.x / side) as usize, t: (r.y / side) as usize, r: ((r.x + r.w - 1) / side) as usize, b: ((r.y + r.h - 1) / side) as usize } }
-    pub fn add(self, o: Cells) -> Cells { Cells { l: self.l.min(o.l), t: self.t.min(o.t), r: self.r.max(o.r), b: self.b.max(o.b) } }
+    pub fn join(self, o: Cells) -> Cells { Cells { l: self.l.min(o.l), t: self.t.min(o.t), r: self.r.max(o.r), b: self.b.max(o.b) } }
     pub fn grown(self, wide: usize, high: usize) -> Cells { Cells { l: self.l.saturating_sub(1), t: self.t.saturating_sub(1), r: (self.r + 1).min(wide - 1), b: (self.b + 1).min(high - 1) } }
     pub fn count(self) -> usize { (self.r - self.l + 1) * (self.b - self.t + 1) }
     pub fn iter(self) -> impl Iterator<Item = (usize, usize)> { (self.t..=self.b).flat_map(move |y| (self.l..=self.r).map(move |x| (x, y))) }
@@ -67,7 +67,7 @@ pub fn group(marked: impl Fn(usize, usize) -> bool, wide: usize, high: usize, ga
             let mut a = Cells::one(x, y);
             while a.r + 1 < wide && marked(a.r + 1, y) { a.r += 1; }
             x = a.r + 1;
-            while let Some(k) = q.iter().position(|o| q.len() >= max || o.near(a, gap)) { a = a.add(q.swap_remove(k)); }
+            while let Some(k) = q.iter().position(|o| q.len() >= max || o.near(a, gap)) { a = a.join(q.swap_remove(k)); }
             q.push(a);
         }
     }
@@ -97,7 +97,7 @@ mod tests {
             for max in [2, 64] {
                 let q = group(|x, y| m[y][x], 24, 16, 2, max);
                 assert!(q.len() <= max);
-                for y in 0..16 { for x in 0..24 { let n = q.iter().filter(|c| c.near(Cells::one(x, y), 0)).count(); assert!(n <= 1 && (!m[y][x] || n == 1)); } }
+                for (y, row) in m.iter().enumerate() { for (x, &on) in row.iter().enumerate() { let n = q.iter().filter(|c| c.near(Cells::one(x, y), 0)).count(); assert!(n <= 1 && (!on || n == 1)); } }
                 for (i, a) in q.iter().enumerate() { for b in &q[i + 1..] { assert!(!a.near(*b, 2)); } }
             }
         }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the display program reads from the rest of the system, as plain functions over text and bytes: they are tested on any
-//! computer. The parts that need the tablet are `tablet` and main.rs.
+//! The Go 10.3's programs: the display engine's loop and the helper. What they decide is plain functions over text and bytes, tested on
+//! any computer; the parts that need the tablet are `display`, `tablet`, `files`, `helper::shell` and main.rs.
 #![forbid(unsafe_code)]
 /// A line for the log, in one piece: the kernel's log takes each write as a line of its own.
 #[macro_export]
@@ -9,16 +9,22 @@ macro_rules! say { ($($t:tt)*) => {{ use std::io::Write; let _ = std::io::stderr
 pub mod conf;
 pub mod desk;
 pub mod feed;
+pub mod helper;
+pub mod pace;
 pub mod pad;
+pub mod restart;
 pub mod ring;
+pub mod window;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod display;
 #[cfg(any(target_os = "linux", target_os = "android"))]
+pub mod files;
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod tablet;
 
-use epd_hal::{Rect, H, W};
+use epd_engine::{Rect, H, W};
 
-/// A box of the screen as it is held (1860 across, 2480 down) as the panel holds it, cut to the screen.
+/// A box on the screen as it is held (1860 across, 2480 down), turned into the panel's pixels and cut to the panel.
 pub fn on_panel(x: u32, y: u32, w: u32, h: u32) -> Option<Rect> {
     if x >= H || y >= W || w == 0 || h == 0 { return None; }
     let (w, h) = (w.min(H - x), h.min(W - y));
@@ -26,7 +32,7 @@ pub fn on_panel(x: u32, y: u32, w: u32, h: u32) -> Option<Rect> {
 }
 /// Files of an app that it shares with us. None for a name no app can have.
 pub fn app_file(app: &str, file: &str) -> Option<String> {
-    let ok = app.contains('.') && app.len() < 200 && !app.contains("..") && app.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_');
+    let ok = app.contains('.') && !app.contains("..") && helper::ask::package(app);
     ok.then(|| format!("/data/user_de/0/{app}/files/{file}"))
 }
 

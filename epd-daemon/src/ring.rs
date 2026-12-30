@@ -2,7 +2,7 @@
 //! `epd_ring`: 256 places an app fills in turn with boxes it wants shown, and `epd_page`, its own picture of such a box. Both are
 //! files of the app; it writes `head`, we write how far we have read, so nothing is lost or done twice when either starts anew.
 use crate::on_panel;
-use epd_hal::Rect;
+use epd_engine::Rect;
 
 const MAGIC: u32 = 0x5244_5045;   // "EPDR"
 const PLACES: u32 = 256;
@@ -12,6 +12,9 @@ pub const SIZE: usize = HEADER + PLACES as usize * 12;
 pub const MARK_AT: u64 = 12;
 /// An app that comes to the front: where to go on. No more than 32 old requests are caught up with.
 pub fn go_on(head: u32, mark: u32) -> u32 { if head.wrapping_sub(mark) > 32 { head.wrapping_sub(32) } else { mark } }
+/// Where to read on from, while the ring is open: the mark, unless `head` is more than the ring holds past it (the app
+/// started its ring over): then as for an app that comes to the front.
+pub fn read_on(head: u32, mark: u32) -> u32 { if head.wrapping_sub(mark) > PLACES { go_on(head, mark) } else { mark } }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Wish {
@@ -72,6 +75,7 @@ mod tests {
         assert_eq!(wishes(&b, 258, 254), [Wish::Fast(AT), Wish::Dry(AT), Wish::Greys { at: AT, full: true, picture: true }]);
         assert_eq!(wishes(&b, 258, 258), []);
         assert_eq!((go_on(258, 254), go_on(500, 254), go_on(3, 4)), (254, 468, u32::MAX - 28));
+        assert_eq!((read_on(400, 254), read_on(510, 254), read_on(511, 254), read_on(5, 900)), (254, 254, 479, 5u32.wrapping_sub(32)), "a burst is read whole; a ring started over is not read again");
         assert_eq!(header(&[0; SIZE]), None);
         assert_eq!(wishes(&b[..100], 258, 254), []);
     }

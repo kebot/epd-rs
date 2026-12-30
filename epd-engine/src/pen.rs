@@ -3,7 +3,7 @@
 //! for: it is asked where the pen is, and what was missed counts as one piece of line.
 use crate::host::{Event, PenNow};
 use crate::ink::{Point, SUB};
-use epd_hal::{H, W};
+use crate::{H, W};
 
 const SYN: u16 = 0; const KEY: u16 = 1; const ABS: u16 = 3;
 const DROPPED: u16 = 3;

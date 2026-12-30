@@ -11,5 +11,8 @@ name = "epdbridge"
 path = "src/main.rs"
 
 [dependencies]
-epd-hal = { path = "../epd-hal" }
 epd-engine = { path = "../epd-engine" }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+epd-linux = { path = "../epd-linux" }
+epd-boox = { path = "../epd-boox" }

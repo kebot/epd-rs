@@ -2,7 +2,7 @@
 //! Strokes sent fast are black and white on the glass, and the driver believes their greys are drawn. Once the pen has been away
 //! a while they are made white, and drawn again in quality: only their boxes, without a flash of the whole panel.
 use crate::{area::TILE, host::{send_prepared, Host, Sent, Why}, tiles::Tiles};
-use epd_hal::{Rect, Request};
+use crate::{Rect, Request};
 
 /// The white has gone out by then.
 const WHITE_S: f64 = 0.22;
@@ -53,7 +53,7 @@ impl Redraw {
 mod tests {
     use super::*;
     use crate::{host::{BufferId, Event, PenNow}, tiles::Mark};
-    use epd_hal::{Picture, H, W};
+    use crate::{Picture, H, W};
     /// Notes how bright the strokes were in each picture sent.
     struct Seen { t: f64, px: Vec<u8>, sent: Vec<(Why, u8)> }
     impl Host for Seen {

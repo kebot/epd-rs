@@ -21,7 +21,7 @@ pub fn pad(text: &str) -> Option<Pad> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use epd_hal::Rect;
+    use epd_engine::Rect;
     #[test]
     fn reads_what_there_is() {
         assert_eq!(pad("0 100 1860 2480"), Some(Pad { area: Rect { x: 100, y: 0, w: 2380, h: 1860 }, brush: Brush::default() }));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The tablet's interface on the simulated panel: what `epdhw square` does there, done here.
-use epd_hal::{measure::{measure, square}, Display, Error, Mode, Rect, Request, Wave};
+use epd_boox::{measure::{measure, square}, Display, Error};
+use epd_engine::{Mode, Rect, Request, Wave};
 use epd_sim::display::SimDisplay;
 
 const BOX: Rect = Rect { x: 1000, y: 800, w: 64, h: 64 };

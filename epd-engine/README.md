@@ -1,7 +1,7 @@
 # epd-engine
 
-The Go 10.3's display engine in Rust: what goes to the E Ink panel, when, and how. It replaces the parts of
-`../epdbridge/cleanbuild/epdbridge.c` that are live on that tablet. A library without system calls and without `unsafe`:
+The Go 10.3's display engine in Rust: what goes to the E Ink panel, when, and how. It replaced the C engine
+BookedOS had there. A library without system calls and without `unsafe`:
 everything outside is behind `host::Host` (clock, pen events, the buffer on the screen, one call to send an update).
 
 | module | what it does |
@@ -19,11 +19,11 @@ everything outside is behind `host::Host` (clock, pen events, the buffer on the 
 | `redraw` | strokes sent in black and white get their greys once the pen has gone |
 | `watch` | what changed on the screen |
 | `area`, `timing` | boxes and grids; how long the panel takes |
+| `panel` | the panel's size, boxes, waveforms, a request, the picture: shared with the crates around it |
 | `host` | what the engine needs from outside; `send_prepared` |
 
     cargo test                                        # the modules
-    EPD_ENGINE=rust cargo test --manifest-path ../epd-sim/Cargo.toml     # the whole engine on a simulated panel
-    sh ../epd-sim/tests/faults-rust.sh                # do the tests notice a broken engine?
+    cargo test --manifest-path ../epd-sim/Cargo.toml  # the whole engine on a simulated panel
+    sh ../epd-sim/tests/faults.sh                # do the tests notice a broken engine?
 
-`../epd-sim/tests/engines.rs` runs pen stories made up by chance through this engine and the C one and compares them;
-`everyday.rs` does it for everything else, for this engine alone (`STORIES=2000` for more, `SEED=38` for one).
+`../epd-sim/tests/everyday.rs` runs stories made up by chance through this engine (`STORIES=2000` for more, `SEED=38` for one).
