@@ -59,8 +59,9 @@ fn pad_of(app: &str) -> Option<epd_engine::engine::Pad> {
 fn busy(p: &Pen) -> bool { p.down || p.near }
 
 /// The numbers the measuring scripts read.
-fn stats(e: &Engine, g: &Glass, turns: u64) {
-    let mut text = String::from("engine=rust\n");
+fn stats(e: &Engine, g: &Glass, turns: u64, mode: epd_engine::engine::TrialMode) {
+    let mut text = format!("engine=rust\nadaptive_mode={mode:?}\n");
+    text += &format!("adaptive_sends={}\n", e.reconstructed());
     for (k, v) in e.counters() { text += &format!("{k}={v}\n"); }
     for why in Why::ALL { text += &format!("sent_{}={}\n", why.name(), g.sent[why as usize]); }
     text += &format!("refused={}\nturns={turns}\n", g.refused);
@@ -82,6 +83,7 @@ pub fn run(mut beat: impl FnMut() -> bool) -> Result<(), String> {
     g.new_picture();
     e.start(&mut g);
     e.ask_clean();   // whatever the program before us left on the glass
+    let mut trial = String::new();
     crate::say!("epdbridge: the Rust display engine runs");
     loop {
         turns += 1;
@@ -97,6 +99,7 @@ pub fn run(mut beat: impl FnMut() -> bool) -> Result<(), String> {
         let awake = e.display_on();
         if t - looked >= 0.1 {
             looked = t;
+            trial = property(c"debug.epd.adaptive_ink");
             if conf.changed() {
                 let s = read(&conf);
                 e.configure(s.engine, s.clean_every);
@@ -111,6 +114,8 @@ pub fn run(mut beat: impl FnMut() -> bool) -> Result<(), String> {
         if e.touch().moved { desk.key_at = None; }
         let f = desk.front(t);
         if f != front { if f.app != front.app { pace.active(t); } front = f; e.front(front.clone()); }
+        let mode = crate::desk::ink_mode(&trial, &front, awake);
+        e.adaptive_trial(mode);
         if awake { for w in ring.wishes(&desk.app, t) { pace.active(t); wish(&mut e, &desk.app, w, t); } }
 
         // has the picture changed?
@@ -123,7 +128,7 @@ pub fn run(mut beat: impl FnMut() -> bool) -> Result<(), String> {
         e.pass(&mut g, new);
         if g.trace.is_some() && g.now() - before > 0.003 { g.note('P', before, format_args!("pass")); }
 
-        if awake && t - stats_at >= 3.0 { stats_at = t; stats(&e, &g, turns); }
+        if awake && t - stats_at >= 3.0 { stats_at = t; stats(&e, &g, turns, mode); }
         if busy(e.pen()) || e.touch().down { pace.active(t); }
         g.wait(e.pause(pace.quiet(t)));
     }

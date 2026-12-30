@@ -1,0 +1,11 @@
+about = "A slow app draws a black line on white. Compare copies and landings with adaptive ink on and off."
+app = "plain"
+delay_ms = 200
+
+[[do]]
+stroke = { through = [[350, 650], [1450, 650]], ms = 700 }
+
+[expect]
+complete = true
+no_flash = true
+all_pen_sent = true

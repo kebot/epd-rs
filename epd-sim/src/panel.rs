@@ -10,7 +10,7 @@ pub use epd_engine::timing::FRAME_S;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Why { Pen, White, Greys, Settle, Live, Clean, Asked, Sleep, Test }
+pub enum Why { Pen, White, Greys, Settle, Live, Clean, Asked, Sleep, Test, Repair }
 impl From<epd_engine::host::Why> for Why {
     fn from(w: epd_engine::host::Why) -> Why {
         use epd_engine::host::Why as E;
@@ -51,7 +51,7 @@ impl Rect {
 }
 
 /// One update, as the driver took it. `at` is a panel box.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Update {
     pub n: u32, pub why: Why, pub wave: u8, pub full: bool, pub at: Rect,
     /// Seconds: the call, the moment the picture was copied, the call's return, the last frame on the glass.
@@ -107,6 +107,11 @@ impl Panel {
     }
     /// When the last update under way will have landed.
     pub fn at_rest(&self) -> f64 { self.under_way.iter().map(|u| u.0).fold(0.0, f64::max) }
+    pub(crate) fn next_landing(&self) -> Option<f64> {
+        self.under_way.iter().map(|u| u.0).min_by(f64::total_cmp)
+    }
+    /// Number of the update whose pixels are on the glass at this position.
+    pub(crate) fn landed_at(&self, i: usize) -> u32 { self.landed[i] }
     /// The glass at `now`.
     pub fn settle_to(&mut self, now: f64) {
         for (_, n, px) in self.under_way.extract_if(.., |u| u.0 <= now) {

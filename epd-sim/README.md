@@ -12,6 +12,21 @@ cargo run -- help             # epdctl: run, explain, render, view, replay, mode
 
 It needs Rust, on a 64-bit Mac or Linux.
 
+## Tablet path on the simulated host
+
+Run `cargo run -- trial scenes/delayed-ink.toml` from this directory to compare eager ink, observation before drawing and the opt-in fixed black pen. Repeat with `scenes/changing-pressure.toml`. Check first and last sample times, P90, the full brush width (`nib_ms`), excess ink and the final glass. The early preview assumes a five-pixel black pen on a white page. See the [device trial and measurements](../docs/adaptive-ink-plan.md#device-trial).
+
+## Adaptive ink experiment
+
+Compare the existing engine with a read-only observer, temporary reconstruction, pressure learning and two prediction horizons.
+The [experiment guide](../docs/adaptive-ink-plan.md) explains the metrics, tradeoffs and replay controls. These modes run only in the simulator.
+
+```sh
+# from epd-sim/
+cargo run -- adaptive scenes/delayed-ink.toml
+cargo run -- view scenes/delayed-ink.toml /tmp/ink.html --ink predict12
+```
+
 ## Write a test
 
 A test tells a story: an app, a pen, time. Then it says what must be true. Positions are pixels on the page as you hold the

@@ -62,6 +62,13 @@ pub trait Host {
     fn idle(&mut self, _seconds: f64) {}
     /// Looks at a box of a buffer. False if that buffer is gone.
     fn read(&mut self, buffer: BufferId, at: Rect, f: &mut dyn FnMut(&Picture)) -> bool;
+    /// Sample every nth row. A mapped display can synchronize the sampled
+    /// cache lines together. The callback reads only the given row.
+    fn sample_rows(&mut self, buffer: BufferId, at: Rect, every: u32, f: &mut dyn FnMut(u32, &Picture)) {
+        for y in (at.y..at.y + at.h).step_by(every as usize) {
+            self.read(buffer, Rect { y, h: 1, ..at }, &mut |p| f(y, p));
+        }
+    }
     /// Changes a box of a buffer; what was written reaches the driver.
     fn edit(&mut self, buffer: BufferId, at: Rect, f: &mut dyn FnMut(&mut Picture)) -> bool;
     /// Sends one update. False if the driver refused it.

@@ -8,10 +8,7 @@ use std::collections::VecDeque;
 pub enum Op { Line { a: (i32, i32), b: (i32, i32), width: i32, shade: u8 }, Fill { at: Rect, shade: u8 }, Scroll { by: i32 } }
 #[derive(Clone, Debug)]
 pub struct Flip { pub t: f64, pub ops: Vec<Op> }
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Pen { Near, Down, Move, Up, Away }
-#[derive(Clone, Copy, Debug)]
-pub struct Sample { pub t: f64, pub kind: Pen, pub x: i32, pub y: i32 }
+pub use epd_engine::adaptive::{Pen, Sample};
 
 /// What reaches the engine besides the pen and the pictures.
 #[derive(Clone, Debug)]
@@ -30,6 +27,7 @@ const EVENTS: usize = 64; // the kernel's queue for one reader
 
 pub struct World {
     pub now: f64, pub panel: Panel, pub copy_at: f64,
+    pub(crate) ink_trace: Option<crate::adaptive::Trace>,
     /// Our own notes app is in front: the engine draws the ink.
     pub notes: bool,
     /// The app's picture as it means it, 4 bytes a pixel.
@@ -53,18 +51,12 @@ pub struct World {
 fn paint(px: &mut [u8], x: i32, y: i32, v: u8) {
     if x >= 0 && y >= 0 && (x as usize) < W && (y as usize) < H { let i = (y as usize * W + x as usize) * 4; px[i..i + 3].fill(v); }
 }
+pub(crate) use epd_engine::adaptive::raster_line;
 fn apply(px: &mut [u8], op: &Op) {
     match *op {
         Op::Fill { at, shade } => for y in at.y..(at.y + at.h).min(H) { for p in px[(y * W + at.x) * 4..(y * W + (at.x + at.w).min(W)) * 4].as_chunks_mut::<4>().0 { p[..3].fill(shade); } },
         Op::Line { a, b, width, shade } => {
-            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-            let n = dx.abs().max(dy.abs()).max(1);
-            let r = width as f64 / 2.0;
-            let k = r.ceil() as i32;
-            for i in 0..=n {
-                let (cx, cy) = (a.0 + dx * i / n, a.1 + dy * i / n);
-                for y in -k..=k { for x in -k..=k { if ((x * x + y * y) as f64) <= r * r { paint(px, cx + x, cy + y, shade); } } }
-            }
+            raster_line(a, b, width, |x,y| paint(px, x, y, shade));
         }
         Op::Scroll { by } => for y in 0..H {   // along the page, which is panel X
             let row = &mut px[y * W * 4..(y + 1) * W * 4];
@@ -90,7 +82,7 @@ impl World {
         let mut px = vec![255u8; W * H * 4];
         for op in page { apply(&mut px, op); }
         let luma: Vec<u8> = px.as_chunks::<4>().0.iter().map(|p| p[1]).collect();
-        World { now: 1.0, panel: Panel::new(&luma), copy_at: 1.0, notes: false, buffers: (0..2).map(|_| Buffer { px: px.clone(), stale: vec![] }).collect(), picture: px, front: 0, id: 1, flips, next_flip: 0, pen, next_pen: 0,
+        World { ink_trace: None, now: 1.0, panel: Panel::new(&luma), copy_at: 1.0, notes: false, buffers: (0..2).map(|_| Buffer { px: px.clone(), stale: vec![] }).collect(), picture: px, front: 0, id: 1, flips, next_flip: 0, pen, next_pen: 0,
             queue: VecDeque::new(), abs: [-1, -1, 0], keys: [false; 2], lost: 0, signals: VecDeque::new(), arrived: VecDeque::new(), touches: VecDeque::new(), shown: vec![], finished: vec![], drawing_s: 0.0, unfinished: None, drawn_in: None, looks: vec![], stalls: vec![] }
     }
     /// The app's own picture there: what the glass ought to show.
@@ -105,6 +97,15 @@ impl World {
     pub fn advance(&mut self, to: f64) {
         loop {
             let t = self.next_event();
+            // Trace every panel transition, even during one long engine call.
+            // These are measurement events only. They must not wake the engine.
+            if let Some(trace) = &mut self.ink_trace {
+                if let Some(done) = self.panel.next_landing().filter(|d| *d <= t.min(to)) {
+                    self.panel.settle_to(done);
+                    trace.glass(&self.panel, done);
+                    continue;
+                }
+            }
             if t > to { break; }
             self.now = self.now.max(t);
             if self.unfinished.is_some_and(|u| u <= t) { self.finish(); }
@@ -114,6 +115,7 @@ impl World {
         }
         self.now = self.now.max(to);
         self.panel.settle_to(self.now);
+        if let Some(trace) = &mut self.ink_trace { trace.elapsed(self.now); }
     }
     fn flip(&mut self) {
         if self.unfinished.is_some() { self.finish(); }   // the chip draws one after the other
@@ -132,21 +134,40 @@ impl World {
         for r in b.stale.drain(..) { for y in r.y..r.y + r.h { let k = (y * W + r.x) * 4..(y * W + r.x + r.w) * 4; b.px[k.clone()].copy_from_slice(&self.picture[k]); } }
         self.unfinished = None;
         self.finished.push(self.now);
+        if let Some(trace) = &mut self.ink_trace { trace.picture(self.now, &self.picture); }
     }
     /// The update call: it copies the picture on the screen and holds its caller meanwhile. False: not a box on the panel.
     pub fn update(&mut self, at: Rect, wave: u8, full: bool, why: Why) -> bool {
         if at.w == 0 || at.h == 0 || at.x + at.w > W || at.y + at.h > H { return false; }
         let (call, id, took) = (self.now, self.id, self.panel.call_time(self.now));
+        let plan = self.ink_trace.as_mut().and_then(|trace| trace.prepare(call, at, why));
+        let at = plan.as_ref().map_or(at, |p| p.area);
         self.advance(call + took * self.copy_at);
         let (px, copied) = (&self.buffers[self.front].px, self.now);
-        self.panel.update(call, copied, at, wave, full, why, self.id != id, |x, y| px[(y * W + x) * 4 + 1]);
+        // A late buffer swap can bypass preparation. Composite at the driver boundary
+        // so neither the app nor the next observation ever sees temporary pixels.
+        let overlay = plan.as_ref().filter(|_| self.id == id);
+        let luma = |i: usize| if overlay.is_some_and(|p| p.mask.contains(&i)) { 0 } else { px[i * 4 + 1] };
+        if let Some(trace) = &mut self.ink_trace {
+            if why == Why::Pen { trace.device_copy(at, &self.picture, px); }
+            trace.copy(copied, at, luma);
+            trace.accept(copied, overlay);
+        }
+        self.panel.update(call, copied, at, wave, full, why, self.id != id, |x, y| luma(y*W + x));
         self.advance(call + took);
         self.panel.call_ended(self.now);
         true
     }
+    pub fn ink_trace(&self) -> Option<&crate::adaptive::Trace> { self.ink_trace.as_ref() }
+    pub(crate) fn repair_ink(&mut self) {
+        if let Some(area) = self.ink_trace.as_ref().and_then(|t| t.repair(self.now)) {
+            self.update(area, 2, false, Why::Repair);
+        }
+    }
     fn pen_event(&mut self, s: Sample) {
+        if let Some(trace) = &mut self.ink_trace { trace.pen(s, &self.picture); trace.glass(&self.panel, self.now); }
         let mut ev = vec![];
-        let press = match s.kind { Pen::Down | Pen::Move => 2000, _ => 0 };
+        let press = match s.kind { Pen::Down | Pen::Move => s.pressure, _ => 0 };
         for (k, (code, v)) in [(0u16, s.x), (1, s.y), (24, press)].into_iter().enumerate() {
             if self.abs[k] != v { self.abs[k] = v; ev.push((3, code, v)); }   // the kernel passes on only what changed
         }

@@ -53,6 +53,14 @@ pub struct Front {
     pub typing: bool,
 }
 
+/// Early drawing requires the caller to know the canvas and brush.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum TrialMode {
+    #[default] Off,
+    ObserveFirst,
+    PlainBlackPen,
+}
+
 pub struct Engine {
     pub(crate) config: Config, front: Front,
     pub(crate) pen: Pen, pub(crate) touch: Touch, pub(crate) ink: Ink, pub(crate) tiles: Tiles, pub(crate) follow: Follow, pub(crate) redraw: Redraw, pub(crate) refresh: Refresh, pub(crate) asks: Asks, pub(crate) screen: Screen, watch: Watch,
@@ -69,6 +77,7 @@ pub struct Engine {
     worked: f64, only_looked: bool,
     /// Android named another buffer, and draws its picture into it now.
     drawing: Option<Drawing>,
+    trial: crate::trial::Trial,
 }
 
 fn paint(p: &mut Picture, at: Rect, grey: &[u8]) {
@@ -101,11 +110,18 @@ fn black_white(at: Rect, p: &mut Picture) {
 impl Engine {
     pub fn new(config: Config, digitizer: Digitizer) -> Engine {
         Engine { config, front: Front::default(), pen: Pen::new(digitizer), touch: Touch::default(), ink: Ink::new(), tiles: Tiles::new(), follow: Follow::new(), redraw: Redraw::default(), refresh: Refresh::new(), asks: Asks::default(), screen: Screen::On,
-            watch: Watch::new(), sent_at: 0.0, strokes_in: String::new(), inking: false, first: false, penned: false, asked_fast: false, dry: Region::default(), compared: None, worked: 0.0, only_looked: false, drawing: None }
+            watch: Watch::new(), sent_at: 0.0, strokes_in: String::new(), inking: false, first: false, penned: false, asked_fast: false, dry: Region::default(), compared: None, worked: 0.0, only_looked: false, drawing: None, trial: Default::default() }
     }
     /// The picture on the screen counts as drawn.
     pub fn start(&mut self, host: &mut dyn Host) { self.known(host); }
+    /// Explicitly scoped by the caller to a compatible foreground canvas.
+    pub fn adaptive_trial(&mut self, mode: TrialMode) {
+        if self.trial.mode != mode { self.trial.stop(); }
+        self.trial.mode = mode;
+    }
+    pub fn reconstructed(&self) -> i64 { self.trial.sends }
     pub fn front(&mut self, front: Front) {
+        if front.app != self.front.app || front.locked || !front.follow_pen || front.pad.is_some() { self.adaptive_trial(TrialMode::Off); }
         if front.app != self.front.app { self.asks.forget(); self.dry.take(); self.follow.leave(&mut self.tiles); self.penned = false; }
         if self.front.pad.is_some() && front.pad.is_none() { self.ink.clear(); }
         self.front = front;
@@ -129,14 +145,35 @@ impl Engine {
         self.touch.gone(t);
         if !self.screen.on() { self.sleeping(host, t, new_picture); return; }
         self.ink.lead_ms = self.config.predict_ms;
+        let lost = self.pen.lost;
         self.read_pen(host, t);
+        let mut ink_buffer = None;
+        if self.trial.mode != TrialMode::Off {
+            if self.pen.lost != lost || self.pen.rubs() || !self.follows() || self.touch.down {
+                self.trial.stop();
+            } else {
+                let mark = self.trial.observe(host, false);
+                if self.pen.down {
+                    ink_buffer = mark;
+                    if !new_picture && self.drawing.is_none() && t-self.refresh.last_picture() >= DRAWN_S &&
+                        t-self.sent_at >= self.config.ink_min_ms as f64/1000.0 && self.trial.preview(host) {
+                        self.sent_at = t;
+                    }
+                }
+                if new_picture && !self.pen.down && ink_buffer.is_none() {
+                    ink_buffer = self.trial.late_mark(host);
+                }
+            }
+        }
         self.follow.arrive(host);
         if new_picture { self.refresh.picture(t, &self.now(t)); self.drawing = (self.follows() && self.follow.quick(t)).then_some(Drawing { since: t, changed: false }); }
         let mut drawn = new_picture;
         if let Some(d) = &mut self.drawing {
             let more = self.follow.redrawn(host);
             drawn = (d.changed && !more) || t - d.since >= DRAWN_S;   // begun, and nothing came since the last turn
-            d.changed |= more;
+            // The sparse redraw check can miss a mark already drawn when
+            // this buffer first appears. Still require a subsequent quiet turn.
+            d.changed |= more || (ink_buffer.is_some() && host.on_screen() == ink_buffer);
             if drawn { self.drawing = None; }
         }
         let fresh = self.drawing.is_none() && (self.follow.fresh(t) || (self.asked_fast && new_picture));
@@ -153,7 +190,11 @@ impl Engine {
             self.follow.look(t, if drawn { t } else { self.refresh.last_picture() }, moved, host, &mut self.watch, &mut self.tiles, &mut self.refresh.owed);
         }
         self.refresh.tapped(self.touch.taps, self.front.style);
-        if t - self.refresh.last_picture() >= PAGE_DRAWN_S { self.answer(host); self.show(host); }
+        if t - self.refresh.last_picture() >= PAGE_DRAWN_S {
+            self.answer(host);
+            self.show(host);
+            if !self.pen.down { self.trial.repair(host); }
+        }
         if self.strokes_in != self.front.app { for white in self.redraw.forget(&mut self.tiles) { self.refresh.owed.add(white); } }
         let t = host.now();
         let quiet = Quiet { since_pen: t - self.pen.seen_at, since_picture: t - self.refresh.last_picture(), pen_down: self.pen.down, finger: self.touch.down, drawn: self.refresh.drawn() };
@@ -165,7 +206,7 @@ impl Engine {
     /// The settings, and how many updates go between two clean passes, as epd.conf has them now.
     pub fn configure(&mut self, config: Config, clean_every: u32) { (self.config, self.refresh.clean_every) = (config, clean_every); }
     /// Android turned the display on or off.
-    pub fn display(&mut self, on: bool, t: f64) { self.screen.set(on, t); }
+    pub fn display(&mut self, on: bool, t: f64) { if !on { self.adaptive_trial(TrialMode::Off); } self.screen.set(on, t); }
     pub fn display_on(&self) -> bool { self.screen.on() }
     /// The Quick Panel came up: show it fast.
     pub fn ask_show(&mut self, t: f64) { self.refresh.ask_show(t); }
@@ -293,16 +334,21 @@ impl Engine {
     fn follows(&self) -> bool { self.config.pen_eager && self.front.follow_pen }
 
     fn read_pen(&mut self, host: &mut dyn Host, t: f64) {
-        if self.pen.gone(t) { self.inking = false; }
+        if self.pen.gone(t) { self.inking = false; self.trial.stop(); }
         let mut drew = false;
         while let Some(e) = host.pen_event() {
             match self.pen.event(e, t, || host.pen_now()) {
-                Some(Do::Land) => { self.follow.land(); self.ink.new_stroke(); self.inking = false; self.first = true; }
-                Some(Do::Lift) => { self.no_tail(); self.ink.new_stroke(); self.inking = false; self.flush(host, t, false); }
+                Some(Do::Land) => { if self.trial.mode != TrialMode::Off { self.trial.stop(); } self.follow.land(); self.ink.new_stroke(); self.inking = false; self.first = true; }
+                Some(Do::Lift) => { if self.trial.mode != TrialMode::Off { self.trial.lift(e.t); } self.no_tail(); self.ink.new_stroke(); self.inking = false; self.flush(host, t, false); }
                 Some(Do::Rub) => self.ink.clear(),
                 Some(Do::Point { from, missed, at, t: when }) => {
                     self.inking |= self.front.pad.is_some_and(|p| p.holds(at.0 / SUB, at.1 / SUB));
                     if !self.inking {
+                        if self.trial.mode != TrialMode::Off && self.follows() && !self.pen.rubs() {
+                            use crate::adaptive::{Pen as Phase, Sample};
+                            self.trial.point(Sample { t: when, x: at.0/SUB, y: at.1/SUB, pressure: self.pen.pressure,
+                                kind: if from.is_none() { Phase::Down } else { Phase::Move } });
+                        }
                         if self.follows() { self.strokes_in.clone_from(&self.front.app); self.follow.point(from.or(missed).unwrap_or(at), at, host.now(), self.pen.down_at); }
                         continue;
                     }
@@ -343,7 +389,14 @@ impl Engine {
             let mut swapped = false;
             let taken = if run.ink { self.stamp(host, request.at); host.send(request, Why::Pen) }
                 else if quick {
-                    let sent = send_prepared(host, request, Why::Pen, &mut |piece, p| black_white(piece, p));
+                    if self.trial.mode != TrialMode::Off { self.trial.observe(host, true); }
+                    let mut mask = self.trial.plan(t, request.at);
+                    let area = mask.as_ref().map_or(request.at, |m| m.area);
+                    let sent = send_prepared(host, Request::fast(area), Why::Pen, &mut |piece, p| {
+                        if let Some(r) = crate::area::common(request.at, piece) { black_white(r, p); }
+                        if let Some(m) = &mut mask { m.stamp(piece, p); }
+                    });
+                    if let Some(mask) = mask { self.trial.submitted(host, mask, sent); }
                     swapped = sent == Sent::Swapped;
                     sent != Sent::Refused
                 }

@@ -11,6 +11,8 @@ In a browser running Excalidraw, the same pen movement could draw a line, move a
 | Can the engine predict the next mark? | Yes, for a moving pen | No |
 | Who owns the saved stroke and undo history? | The app | The app |
 
+See the [adaptive ink simulator experiment](adaptive-ink-plan.md) for measurements and a replay of temporary ink in a delayed third-party app.
+
 ## Follow one stroke in Notes
 
 1. **The app announces its writing area.** The daemon reads `pad_rect` for the foreground app. The engine reads the Wacom digitizer's Linux input events directly, including position, pressure, contact and lift.

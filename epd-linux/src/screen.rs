@@ -87,10 +87,13 @@ impl Screen {
     }
     /// A box of a buffer, in step with what the graphics chip wrote and, after a change, with what the panel driver reads. `f`
     /// gets the whole buffer, and may touch only the box. False if that buffer is gone.
-    pub fn part(&mut self, name: u32, x: Range<u32>, y: Range<u32>, change: bool, f: impl FnOnce(&mut [u8], usize)) -> bool {
+    pub fn part(&mut self, name: u32, x: Range<u32>, rows: impl Iterator<Item = u32> + Clone, change: bool, f: impl FnOnce(&mut [u8], usize)) -> bool {
         let Some(b) = self.buffers.iter_mut().find(|b| b.name == name) else { return false };
         let pitch = b.pitch;
-        b.map.part((y.start as usize..y.end as usize).map(|y| y * pitch + x.start as usize * 4..y * pitch + x.end as usize * 4), change, |bytes| f(bytes, pitch));
+        b.map.part(rows.map(|y| {
+            let start = y as usize * pitch;
+            start + x.start as usize * 4..start + x.end as usize * 4
+        }), change, |bytes| f(bytes, pitch));
         true
     }
 }

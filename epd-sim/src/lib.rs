@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![doc = include_str!("../README.md")]
+pub mod adaptive;
 pub mod display;
 pub mod panel;
 pub mod recording;

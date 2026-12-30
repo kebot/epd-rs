@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<title>Ink test · epd-rs</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#fff;color:#111;font:16px/1.35 system-ui,sans-serif;overscroll-behavior:none}
+header,footer{padding:14px 20px;user-select:none;-webkit-user-select:none}
+header{border-bottom:2px solid}
+.row,.tools,.options,fieldset,button,label,h1{display:flex;align-items:center}
+.row,.options{justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:23px;letter-spacing:-.7px;gap:10px}
+.tools{gap:7px;flex-wrap:wrap}
+button{font:inherit;font-weight:600;min-height:44px;min-width:44px;justify-content:center;gap:7px;padding:8px 14px;border:1.5px solid #222;border-radius:6px;color:#111;background:white;touch-action:manipulation;cursor:pointer}
+button[aria-pressed=true],button:active{color:white;background:#111}
+button:disabled{color:#777;border-color:#aaa;background:white;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px double #111;outline-offset:3px}
+svg{width:20px;height:20px;stroke:currentColor;stroke-width:1.9;fill:none;stroke-linecap:round;stroke-linejoin:round}
+h1 svg{width:32px;height:32px}
+.options{margin-top:14px}
+fieldset{padding:0;margin:0;border:0;gap:0;min-width:0}
+fieldset button{border-radius:0;padding:8px 12px;font-variant-numeric:tabular-nums}
+fieldset button+button{border-left:0}
+fieldset button:first-of-type{border-radius:6px 0 0 6px}
+fieldset button:last-child{border-radius:0 6px 6px 0}
+fieldset span{margin-right:10px;font-weight:600}
+label{gap:7px;min-height:44px;font-weight:600}
+input{margin:0;accent-color:#111;width:22px;height:22px}
+main{flex:1;min-height:0;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 18px;font-size:15px;border-top:1px solid #777;font-variant-numeric:tabular-nums}
+footer strong{font-weight:650}
+@media(max-width:850px){header,footer{padding:10px 12px}.options{gap:6px 12px;margin-top:8px}button,fieldset button{padding:7px 10px}}
+@media(max-width:600px){h1{font-size:19px;gap:4px}h1 svg{width:24px}.tools span{display:none}.tools{gap:4px}.options{font-size:14px}fieldset span{min-width:62px;margin-right:4px}footer{font-size:13px;gap:4px 8px}fieldset button{padding:6px}label{min-height:36px}}
+</style>
+<header>
+ <div class="row">
+  <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 25c9-7 12-23 6-16-5 6-8 22 4 12 4-4-1 6 6 3l8-3M16 16l2-5L27 2l3 3-9 9z"/></svg>Ink test</h1>
+  <div class="tools">
+   <button id="pen" aria-label="Pen" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 21l1-5L17 3l4 4L8 20zM14 6l4 4"/></svg><span>Pen</span></button>
+   <button id="eraser" aria-label="Eraser" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 20l-5-5L14 3l8 8-9 9H7zm0-10 8 8m-3 2h10"/></svg><span>Eraser</span></button>
+   <button id="undo" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 4L3 10l6 6M3 10h11q7 0 7 9"/></svg><span>Undo</span></button>
+   <button id="clear" aria-label="Clear" disabled><svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></svg><span>Clear</span></button>
+  </div>
+ </div>
+ <div class="options">
+  <fieldset id="delay" aria-label="Added delay in milliseconds"><span>Delay (ms)</span><button aria-pressed="true">0</button><button>50</button><button>100</button><button>200</button></fieldset>
+  <fieldset id="width" aria-label="Pen width in canvas pixels"><span>Width (px)</span><button>2</button><button aria-pressed="true">5</button><button>10</button></fieldset>
+  <label><input id="pressure" type="checkbox">Pressure</label>
+  <label><input id="only" type="checkbox">Pen only</label>
+ </div>
+</header>
+<main><canvas aria-label="Drawing area. Draw with your pen, mouse or finger."></canvas></main>
+<footer aria-live="polite"><strong id="input">Draw a stroke to measure</strong><span>Input to canvas</span><span>Median <strong id="median">—</strong></span><span>P90 <strong id="p90">—</strong></span><span id="count">0 samples</span></footer>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const canvas = $('canvas'), ctx = canvas.getContext('2d',{alpha:false});
+const strokes = [], queue = [];
+let active = null, frame = 0, erase = false, delay = 0, width = 5, scale = 1;
+function select(group, set) {
+ const buttons = [...group.querySelectorAll('button')];
+ const choose = b => { for (const other of buttons) other.setAttribute('aria-pressed',String(other === b)); set(Number(b.textContent)); };
+ for (const b of buttons) b.onclick = () => choose(b);
+ choose(group.querySelector('[aria-pressed=true]'));
+}
+select($('#delay'), n=>delay=n);
+select($('#width'), n=>width=n);
+function tool(value){erase=value;$('#pen').setAttribute('aria-pressed',String(!value));$('#eraser').setAttribute('aria-pressed',String(value))}
+$('#pen').onclick=()=>tool(false);
+$('#eraser').onclick=()=>tool(true);
+function mark(s,i){
+ const p=s.points[i], prev=s.points[Math.max(0,i-1)];
+ ctx.lineWidth=p.w;ctx.lineCap='round';ctx.strokeStyle=s.erase?'white':'black';
+ ctx.beginPath();ctx.moveTo(prev.x,prev.y);ctx.lineTo(p.x,p.y);ctx.stroke();
+}
+function redraw(){
+ ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+ for (const s of strokes) for(let i=0;i<s.drawn;i++) mark(s,i);
+}
+function resize(){
+ scale=window.devicePixelRatio||1;
+ canvas.width=Math.round(canvas.clientWidth*scale);canvas.height=Math.round(canvas.clientHeight*scale);
+ ctx.setTransform(scale,0,0,scale,0,0);redraw();
+}
+new ResizeObserver(resize).observe($('main'));resize();
+function report(s){
+ const values=s.times.slice().sort((a,b)=>a-b);
+ const q=p=>values.length?values[Math.ceil(values.length*p)-1].toFixed(1)+' ms':'—';
+ $('#median').textContent=q(.5);$('#p90').textContent=q(.9);
+ $('#count').textContent=values.length+' samples';
+ $('#input').textContent=({pen:'Stylus',touch:'Touch',mouse:'Mouse'}[s.type]||s.type)+(s.erase?' · Eraser':' · Pen');
+}
+function flush(){
+ frame=0;
+ const now=performance.now();
+ while(queue.length && queue[0].due<=now){
+  const {s,i}=queue.shift();mark(s,i);s.drawn++;
+  s.times.push(performance.now()-s.points[i].time);
+  if(s.ended && s.drawn===s.points.length) report(s);
+ }
+ if(queue.length) frame=requestAnimationFrame(flush);
+}
+function add(e){
+ const s=active, box=canvas.getBoundingClientRect();
+ const batch=e.getCoalescedEvents?.() || [];
+ for(const a of batch.length?batch:[e]){
+  const time=a.timeStamp, x=a.clientX-box.left, y=a.clientY-box.top;
+  const prev=s.points[s.points.length-1];
+  if(prev && x===prev.x && y===prev.y && e.type==='pointerup') continue;
+  const w=s.erase?26:s.width*(s.pressure ? Math.max(.22,a.pressure||s.lastPressure) : 1);
+  if(a.pressure) s.lastPressure=a.pressure;
+  const i=s.points.push({x,y,w,time})-1;
+  queue.push({s,i,due:time+s.delay});
+ }
+ if(!frame) frame=requestAnimationFrame(flush);
+}
+canvas.oncontextmenu=e=>e.preventDefault();
+canvas.onpointerdown=e=>{
+ if(active || ($('#only').checked && e.pointerType!=='pen'))return;
+ canvas.setPointerCapture(e.pointerId);
+ active={id:e.pointerId,type:e.pointerType,erase:erase||e.button===5,width,delay,pressure:$('#pressure').checked && e.pointerType==='pen',lastPressure:.5,points:[],times:[],drawn:0};
+ strokes.push(active);add(e);$('#undo').disabled=$('#clear').disabled=false;
+};
+canvas.onpointermove=e=>{if(active?.id===e.pointerId)add(e)};
+function end(e){
+ if(active?.id!==e.pointerId)return;
+ if(e.type==='pointerup')add(e);
+ active.ended=true;if(active.drawn===active.points.length)report(active);active=null;
+}
+canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=end;
+function remove(all){
+ active=null;
+ if(all){strokes.length=0;queue.length=0}
+ else { const s=strokes.pop();while(queue.length && queue[queue.length-1].s===s)queue.pop(); }
+ redraw();$('#undo').disabled=$('#clear').disabled=!strokes.length;
+ if(strokes.length)report(strokes[strokes.length-1]);
+ else {$('#input').textContent='Draw a stroke to measure';$('#median').textContent=$('#p90').textContent='—';$('#count').textContent='0 samples'}
+}
+$('#undo').onclick=()=>remove(false);$('#clear').onclick=()=>remove(true);
+</script>
+</html>

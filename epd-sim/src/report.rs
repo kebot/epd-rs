@@ -107,7 +107,7 @@ impl Run {
         let mut ev: Vec<(f64, String)> = vec![];
         if let Some(s) = self.pen.iter().find(|s| matches!(s.kind, crate::world::Pen::Down | crate::world::Pen::Move) && (s.x - x as i32).abs() < 8 && (s.y - y as i32).abs() < 8) { ev.push((s.t, "the pen passes here".into())); }
         for u in self.updates().iter().filter(|u| u.at.has(x, y)) {
-            let why = match u.why { Why::Pen => "the pen is or was near", Why::White => "the pen is away: strokes to white first", Why::Greys => "then their greys", Why::Settle => "the page is at rest: quality pass", Why::Live => "the page moves, or keys are typed", Why::Clean => "a clean of the whole panel", Why::Asked => "the app asked for it", Why::Sleep => "the sleep picture", Why::Test => "asked for by the test" };
+            let why = match u.why { Why::Pen => "the pen is or was near", Why::White => "the pen is away: strokes to white first", Why::Greys => "then their greys", Why::Settle => "the page is at rest: quality pass", Why::Live => "the page moves, or keys are typed", Why::Clean => "a clean of the whole panel", Why::Asked => "the app asked for it", Why::Sleep => "the sleep picture", Why::Test => "asked for by the test", Why::Repair => "remove temporary ink" };
             ev.push((u.call, format!("update {} {}{} ({why}): {} pixels changed in its box, {} frames{}", u.n, if u.wave == 2 { "quality" } else { "fast" }, if u.full { ", FULL: flashes" } else { "" }, u.changed, u.frames, if u.swapped { "; the app swapped its picture during the call, so the driver copied the new one unprepared" } else { "" })));
         }
         ev.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -171,11 +171,16 @@ pub struct SceneFile {
     #[serde(default)] tool: Option<Tool>,
     #[serde(default)] shade: Option<u8>,
     #[serde(default)] delay_ms: Option<f64>,
+    #[serde(default)] pressure: Option<Pressure>,
     #[serde(default)] celsius: Option<i32>,
     #[serde(default)] set: std::collections::BTreeMap<String, i32>,
     #[serde(rename = "do")] steps: Vec<Step>,
     #[serde(default)] pub expect: Wanted,
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Pressure { Alternating, Ramp }
+
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Step {
@@ -201,6 +206,13 @@ impl SceneFile {
         if let Some(v) = f.shade { app.shade = v }
         if let Some(v) = f.delay_ms { app.delay_ms = v }
         let mut s = Scene::new(app).named(&path.file_stem().unwrap().to_string_lossy());
+        s = match f.pressure {
+            Some(Pressure::Alternating) => s.pressure(
+                |t| if ((t*6.0) as usize).is_multiple_of(2) { 3500 } else { 1000 },
+                |p| if p>=2048 { 7 } else { 3 }),
+            Some(Pressure::Ramp) => s.pressure(|t| (4096.0*t) as i32, |p| 3+2*(p/1400)),
+            None => s,
+        };
         if let Some(c) = f.celsius { s = s.celsius(c) }
         for (k, v) in &f.set { s = s.set(k, *v) }
         for d in &f.steps {
@@ -260,10 +272,15 @@ pub fn page(scene: &Scene) -> Result<String, String> {
     let mut frames = vec![];
     scene.run_seen(&stops, &mut |w| {
         let img = [Layer::App, Layer::Driver, Layer::Glass, Layer::Diff].map(|x| base64(&png(w, x, crop, step)));
-        frames.push(serde_json::json!({ "ms": Run::ms(w.now).round(), "img": img }))
+        let ink = w.ink_trace().map(|trace| trace.frame(|(x,y)| {
+            let (a,b) = to_page(x as usize, y as usize);
+            ((a as i32 - l as i32) / step as i32, (b as i32 - t as i32) / step as i32)
+        }));
+        frames.push(serde_json::json!({ "ms": Run::ms(w.now).round(), "img": img, "ink": ink }))
     })?;
     let ups: Vec<_> = first.updates().iter().map(|u| { let (r0, t0) = to_page(u.at.x, u.at.y); let (l0, b0) = to_page(u.at.x + u.at.w - 1, u.at.y + u.at.h - 1); serde_json::json!({ "n": u.n, "why": u.why, "wave": u.wave, "full": u.full, "ms": Run::ms(u.call), "done": Run::ms(u.done), "changed": u.changed, "frames": u.frames, "swapped": u.swapped, "box": [(l0 - l) / step, (t0 - t) / step, (r0 - l0 + 1) / step, (b0 - t0 + 1) / step] }) }).collect();
-    let data = serde_json::json!({ "summary": first.summary(), "w": crop.2 / step, "h": crop.3 / step, "frames": frames, "updates": ups }).to_string().replace("</", "<\\/");
+    let ink = first.world.ink_trace().map(|trace| trace.report(&first));
+    let data = serde_json::json!({ "summary": first.summary(), "ink": ink, "w": crop.2 / step, "h": crop.3 / step, "frames": frames, "updates": ups }).to_string().replace("</", "<\\/");
     Ok(include_str!("viewer.html").replace("/*DATA*/null", &data))
 }
 

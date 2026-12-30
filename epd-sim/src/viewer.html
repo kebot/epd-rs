@@ -6,11 +6,25 @@ body{font:15px/1.45 system-ui,sans-serif;margin:16px;max-width:1500px}h1{font-si
 #sum{color:var(--soft);margin:4px 0 14px}#sum.bad{color:#d33;font-weight:600}
 #lay{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}figure{margin:0}figcaption{margin-bottom:4px}figcaption small{color:var(--soft)}
 .pic{position:relative;border:1px solid var(--line);background:#fff}.pic img{display:block;width:100%;image-rendering:pixelated}.pic i{position:absolute;border:2px solid var(--mark);pointer-events:none}
-#bar{display:flex;gap:10px;align-items:center;margin:14px 0}#bar input{flex:1}output{min-width:80px;text-align:right;font-variant-numeric:tabular-nums}
-#ups{max-height:320px;overflow:auto;border:1px solid var(--line)}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:3px 10px;white-space:nowrap}
+#ink{margin:14px 0;font-variant-numeric:tabular-nums}#ink svg{display:block;width:100%;height:clamp(90px,18vw,220px);background:white;border:1px solid var(--line);box-sizing:border-box}
+#ink small{color:var(--soft)}#ink-status{display:block;margin:4px 0}
+#bar{display:flex;gap:10px;align-items:center;margin:14px 0}#bar input{flex:1;min-width:0}output{min-width:80px;text-align:right;font-variant-numeric:tabular-nums}
+#ups{max-height:320px;overflow:auto;padding:0 6px;border:1px solid var(--line)}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:7px 10px;white-space:nowrap}
 th{position:sticky;top:0;background:Canvas}tr[aria-selected=true]{background:color-mix(in srgb,var(--mark) 25%,transparent)}tbody tr{cursor:pointer}tbody tr:focus{outline:2px solid var(--mark);outline-offset:-2px}
 </style>
 <h1></h1><div id="sum"></div><div id="lay"></div>
+<section id="ink" hidden>
+<strong id="experiment"></strong> <small id="timing"></small>
+<span id="ink-status"></span>
+<svg role="img" aria-label="Pen position and last temporary stroke">
+<polyline id="history" stroke="#afb7bd" stroke-width="2" vector-effect="non-scaling-stroke" fill="none"/>
+<polyline id="segment" stroke="#1264ad" stroke-width="5" vector-effect="non-scaling-stroke" fill="none"/>
+<polyline id="lead" stroke="#be5500" stroke-width="4" vector-effect="non-scaling-stroke" fill="none"/>
+<circle id="confirmed" r="5" fill="#1264ad"/>
+<circle id="pen" r="6" fill="white" stroke="#111" stroke-width="2" vector-effect="non-scaling-stroke"/>
+</svg>
+<small>Grey · pen history &nbsp; Ring · current pen &nbsp; Blue dot · last confirmed sample at send &nbsp; Blue line · reconstructed path &nbsp; Orange · predicted extension</small>
+</section>
 <div id="bar"><button id="play">Play</button><input id="t" type="range" min="0" aria-label="Time"><output></output></div>
 <div id="ups"><table><thead><tr><th>Time<th>Update<th>Why<th>Changed pixels<th>Frames<th>Note</thead><tbody></tbody></table></div>
 <script>
@@ -22,13 +36,33 @@ if(bad)$('#sum').className='bad';
 const names=[['App','what it drew'],['Driver','what it believes is shown'],['Glass','what you would see'],['Difference','red missing, blue left over, yellow another shade']];
 const pics=names.map(([a,b])=>{const f=document.createElement('figure');f.innerHTML=`<figcaption>${a} <small>${b}</small></figcaption><div class="pic"><img alt="${a}"></div>`;$('#lay').append(f);return f.querySelector('.pic')});
 const T=$('#t');T.max=D.frames.length-1;let sel=null;
-const why={pen:'pen is near',white:'pen away: strokes to white',greys:'pen away: their greys',settle:'page at rest',test:'test'};
+const why={pen:'pen is near',white:'pen away: strokes to white',greys:'pen away: their greys',settle:'page at rest',test:'test',repair:'remove temporary ink'};
 const rows=D.updates.map(u=>{const r=document.createElement('tr');r.tabIndex=0;[u.ms.toFixed(0)+' ms',(u.wave==2?'quality':'fast')+(u.full?', full':''),why[u.why],u.changed,u.frames,u.swapped?'picture swapped during the call':''].forEach(x=>{const c=document.createElement('td');c.textContent=x;r.append(c)});
  r.onclick=()=>{sel=u;let k=D.frames.findIndex(f=>f.ms>=u.done);T.value=k<0?T.max:k;show()};r.onkeydown=e=>{if(e.key=='Enter')r.click()};$('tbody').append(r);return r});
+if(D.ink){
+ $('#ink').hidden=false;
+ $('#experiment').textContent='Adaptive ink · '+D.ink.mode.replace(/^Predict\((\d+)\)$/,'Prediction $1 ms');
+ $('#sum').textContent=$('#sum').textContent.split(' Pen to update')[0];
+ $('#timing').textContent='Median to simulated glass '+(D.ink.glass_ms.median??'–')+' ms · '+D.ink.overlays+' temporary updates · '+D.ink.repairs+(D.ink.repairs===1?' repair':' repairs');
+ $('#ink svg').setAttribute('viewBox',[-12,-12,D.w+24,D.h+24].join(' '));
+}
+function drawInk(ink){
+ const {path,pen,tip,state,width}=ink;
+ $('#ink-status').textContent=state+(width?' · estimated width '+width+' px':'');
+ $('#history').setAttribute('points',ink.history.join(' '));
+ $('#segment').setAttribute('points',path.join(' '));
+ $('#lead').setAttribute('points',tip&&path.length?[path[path.length-1],tip].join(' '):'');
+ for(const [id,p] of [['#confirmed',path[0]],['#pen',pen]]){
+  const c=$(id); c.style.display=p?'':'none';
+  if(p){c.setAttribute('cx',p[0]);c.setAttribute('cy',p[1]);c.setAttribute('r',(id==='#pen'?7:5)/c.getScreenCTM().a)}
+ }
+}
 function show(){const f=D.frames[+T.value];$('output').textContent=f.ms+' ms';
+ if(f.ink)drawInk(f.ink);
  pics.forEach((p,i)=>{p.firstChild.src='data:image/png;base64,'+f.img[i];p.querySelector('i')?.remove();if(sel){const b=document.createElement('i'),[x,y,w,h]=sel.box;b.style.cssText=`left:${100*x/D.w}%;top:${100*y/D.h}%;width:${100*w/D.w}%;height:${100*h/D.h}%`;p.append(b)}});
  rows.forEach((r,i)=>r.setAttribute('aria-selected',D.updates[i]===sel))}
 T.oninput=()=>{sel=null;show()};let run=0;
 $('#play').onclick=()=>{if(run){clearInterval(run);run=0}else{sel=null;if(+T.value>=+T.max)T.value=0;run=setInterval(()=>{if(+T.value>=+T.max){$('#play').click();return}T.value=+T.value+1;show()},120)}$('#play').textContent=run?'Pause':'Play'};
-T.value=T.max;show();
+T.value=D.ink?Math.max(0,D.frames.findIndex(f=>f.ink.path.length)):T.max;show();
+if(D.ink)window.addEventListener('resize',show);
 </script></html>

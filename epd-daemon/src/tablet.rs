@@ -90,6 +90,11 @@ impl Host for Glass {
         self.note('L', t, format_args!("{}x{}", at.w, at.h));
         ok
     }
+    fn sample_rows(&mut self, buffer: BufferId, at: Rect, every: u32, f: &mut dyn FnMut(u32, &Picture)) {
+        let t = self.now();
+        self.screen.sample_rows(buffer, at, every, f);
+        self.note('L', t, format_args!("{}x{}", at.w, at.h.div_ceil(every)));
+    }
     fn edit(&mut self, buffer: BufferId, at: Rect, f: &mut dyn FnMut(&mut Picture)) -> bool { self.screen.rows(buffer, at, true, f) }
     fn send(&mut self, r: Request, why: Why) -> bool {
         let t = self.now();

@@ -20,7 +20,7 @@ impl Recording {
             let num = |k: usize| w.get(k).and_then(|v| v.parse::<f64>().ok()).ok_or(format!("line {}: {l:?} needs a number in place {k}", n + 1));
             let t = 1.1 + num(1)? / 1000.0;
             match w[0] {
-                "N" | "S" => r.pen.push(Sample { t, kind: if w[0] == "N" { Pen::Down } else { Pen::Move }, x: num(2)? as i32, y: num(3)? as i32 }),
+                "N" | "S" => r.pen.push(Sample { t, kind: if w[0] == "N" { Pen::Down } else { Pen::Move }, x: num(2)? as i32, y: num(3)? as i32, pressure: 2000 }),
                 "U" => { let p = *r.pen.last().ok_or(format!("line {}: a lift before any stroke", n + 1))?; r.pen.push(Sample { t, kind: Pen::Up, ..p }); r.pen.push(Sample { t: t + 0.001, kind: Pen::Away, ..p }); }
                 "A" => r.draws.push((t, 1.1 + num(2)? / 1000.0)),
                 "P" => r.pictures.push(t),

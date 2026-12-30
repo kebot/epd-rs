@@ -3,6 +3,7 @@
 use crate::world::{Flip, Op, Pen, Sample, Signal, World};
 use crate::panel::{Rect, Update, H};
 use serde::Deserialize;
+use crate::adaptive::{Mode, Trace};
 
 pub type At = (i32, i32);
 /// A position on the page: 0..1860 from the left, 0..2480 from the top.
@@ -88,10 +89,12 @@ impl Stroke {
     }
 }
 
+#[derive(Clone)]
 enum Act { Stroke(Stroke), Wait(f64), Paint { a: At, b: At, shade: u8 }, Stall(f64), Signal(Signal), Swipe { a: At, b: At, ms: f64, fling_ms: f64 }, Tap(At) }
 
 /// A test's story, written in the order it happens.
-pub struct Scene { pub name: String, app: App, page: Vec<Op>, acts: Vec<Act>, conf: Vec<(String, i32)>, copy_at: f64, celsius: i32, given: Option<(Vec<Sample>, Vec<Flip>)> }
+#[derive(Clone)]
+pub struct Scene { mode: Option<Mode>, pressure: fn(f64) -> i32, width_curve: Option<fn(i32) -> i32>, pub name: String, app: App, page: Vec<Op>, acts: Vec<Act>, conf: Vec<(String, i32)>, copy_at: f64, celsius: i32, given: Option<(Vec<Sample>, Vec<Flip>)> }
 
 const SAMPLE_S: f64 = 0.0031; // the pen's own pace
 const START: f64 = 1.1;
@@ -107,9 +110,17 @@ struct Story { pen: Vec<Sample>, flips: Vec<Flip>, stalls: Vec<(f64, f64)>, end:
     held: Vec<(f64, f64)> }
 
 impl Scene {
-    pub fn new(app: App) -> Scene { Scene { name: "scene".into(), app, page: vec![], acts: vec![], conf: vec![], copy_at: 1.0, celsius: 30, given: None } }
+    pub fn new(app: App) -> Scene { Scene { mode: None, pressure: |_| 2000, width_curve: None, name: "scene".into(), app, page: vec![], acts: vec![], conf: vec![], copy_at: 1.0, celsius: 30, given: None } }
     /// Recorded input instead of a story; see `recording`.
     pub fn recorded(app: App, pen: Vec<Sample>, flips: Vec<Flip>) -> Scene { Scene { given: Some((pen, flips)), ..Scene::new(app) } }
+    /// Simulator only. Drawing modes explicitly opt into temporary black ink.
+    pub fn adaptive(mut self, mode: Mode) -> Self { self.mode = Some(mode); self }
+    /// Pressure by fraction of a stroke and the app's independent response to it.
+    pub fn pressure(mut self, input: fn(f64) -> i32, width: fn(i32) -> i32) -> Self {
+        self.pressure = input;
+        self.width_curve = Some(width);
+        self
+    }
     pub fn named(mut self, name: &str) -> Scene { self.name = name.into(); self }
     /// What is on the page before anything happens.
     pub fn page(mut self, a: At, b: At, shade: u8) -> Scene { self.page.push(Op::Fill { at: box_to_panel(a, b), shade }); self }
@@ -167,16 +178,16 @@ impl Scene {
                 Act::Paint { a, b, shade } => flips.push(Flip { t, ops: vec![Op::Fill { at: box_to_panel(*a, *b), shade: *shade }] }),
                 Act::Stroke(s) => {
                     let p = to_panel(s.point(0.0));
-                    pen.push(Sample { t, kind: Pen::Near, x: p.0, y: p.1 });
+                    pen.push(Sample { t, kind: Pen::Near, pressure: 0, x: p.0, y: p.1 });
                     t += 0.05;
                     if let Some(ms) = hold.take() { stalls.push((t + 0.1, t + 0.1 + ms)); }
                     let n = (s.ms / 1000.0 / SAMPLE_S).ceil().max(1.0) as usize;
                     let drawn: Vec<(f64, At)> = (0..=n).map(|i| (t + i as f64 * SAMPLE_S, to_panel(s.point(i as f64 / n as f64)))).collect();
-                    for (i, (t, p)) in drawn.iter().enumerate() { pen.push(Sample { t: *t, kind: if i == 0 { Pen::Down } else { Pen::Move }, x: p.0, y: p.1 }); }
+                    for (i, (t, p)) in drawn.iter().enumerate() { pen.push(Sample { t: *t, pressure: (self.pressure)(i as f64 / n as f64).clamp(0,4096), kind: if i == 0 { Pen::Down } else { Pen::Move }, x: p.0, y: p.1 }); }
                     t = drawn[n].0 + 0.003;
                     let p = drawn[n].1;
-                    pen.push(Sample { t, kind: Pen::Up, x: p.0, y: p.1 });
-                    pen.push(Sample { t: t + 0.05, kind: Pen::Away, x: p.0, y: p.1 });
+                    pen.push(Sample { t, kind: Pen::Up, pressure: 0, x: p.0, y: p.1 });
+                    pen.push(Sample { t: t + 0.05, kind: Pen::Away, pressure: 0, x: p.0, y: p.1 });
                     self.answer(&drawn, strokes % 2 == 0, &mut flips, &mut held);
                     if self.app.notes {   // Notes says which box its finished stroke is in
                         let (xs, ys) = (drawn.iter().map(|d| d.1 .0), drawn.iter().map(|d| d.1 .1));
@@ -205,6 +216,10 @@ impl Scene {
     /// The app's pictures of one stroke.
     fn answer(&self, drawn: &[(f64, At)], late_end: bool, flips: &mut Vec<Flip>, held: &mut Vec<(f64, f64)>) {
         let (App { tool, shade, width, .. }, pace) = (self.app.clone(), self.app.picture_ms.max(1.0) / 1000.0);
+        let stroke_width = |i| self.width_curve.map_or(width, |curve| {
+            let p = (self.pressure)(i as f64 / (drawn.len()-1).max(1) as f64);
+            curve(p.clamp(0,4096)).clamp(1,25)
+        });
         let (mut done, mut t, mut pictures) = (0, drawn[0].0 + self.app.delay_ms / 1000.0, 0);
         let lift = drawn.last().unwrap().0;
         // the end that comes late: the last seventh
@@ -222,7 +237,7 @@ impl Scene {
             if t < lift + self.app.tail_ms / 1000.0 { upto = upto.min(late); }
             if upto > done {
                 let ops = match tool {
-                    Tool::Ink => (done.max(1) - 1..upto).map(|i| Op::Line { a: drawn[i.max(1) - 1].1, b: drawn[i].1, width, shade }).collect(),
+                    Tool::Ink => (done.max(1) - 1..upto).map(|i| Op::Line { a: drawn[i.max(1) - 1].1, b: drawn[i].1, width: stroke_width(i), shade }).collect(),
                     Tool::Rectangle => { let mut o = if done > 0 { edges(drawn[0].1, drawn[done - 1].1, 255) } else { vec![] }; o.extend(edges(drawn[0].1, drawn[upto - 1].1, shade)); o }
                     Tool::Scroll => vec![Op::Scroll { by: drawn[upto - 1].1 .0 - drawn[done.max(1) - 1].1 .0 }],
                 };
@@ -245,8 +260,25 @@ impl Scene {
     }
     /// As `run`, and `look` sees the tablet at each of the moments `stops` (ms from the start).
     pub fn run_seen(&self, stops: &[f64], look: &mut dyn FnMut(&World)) -> Result<Run, String> {
+        self.run_inner(stops, look, self.mode.map(|mode| self.trace(mode)))
+    }
+
+    /// Measure black strokes on white, optionally running the read-only observer.
+    pub fn trace_ink(&self, observe: bool) -> (Run, crate::adaptive::Trace) {
+        let trace = self.trace(if observe { Mode::Observe } else { Mode::Baseline });
+        let mut run = self.run_inner(&[], &mut |_| {}, Some(trace)).expect("valid scene settings");
+        let trace = run.world.ink_trace.take().unwrap();
+        (run, trace)
+    }
+
+    fn trace(&self, mode: Mode) -> Trace {
+        Trace::new(mode, self.app.width, self.width_curve, self.app.tool == Tool::Ink && self.app.shade < 16)
+    }
+
+    fn run_inner(&self, stops: &[f64], look: &mut dyn FnMut(&World), trace: Option<crate::adaptive::Trace>) -> Result<Run, String> {
         let Story { pen, flips, stalls, end: last, held } = self.build();
         let mut w = World::new(&self.page, flips, pen.clone());
+        w.ink_trace = trace;
         w.signals = self.signals();
         (w.copy_at, w.panel.celsius, w.stalls, w.notes, w.drawing_s) = (self.copy_at, self.celsius, stalls, self.app.notes, self.app.drawing_ms / 1000.0);
         let end = last + if self.given.is_some() { 0.0 } else { 3.0 };

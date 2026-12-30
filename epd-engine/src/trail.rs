@@ -29,25 +29,40 @@ struct Waiting {
 }
 
 /// All tiles of the panel, row by row; Some: waited for.
-pub struct Trail { tiles: Vec<Option<Waiting>> }
+pub struct Trail {
+    tiles: Vec<Option<Waiting>>,
+    // The pen frequently moves within the same tile. Only brand new tiles
+    // need a paper check. Keep their bounds until all reads succeed.
+    arriving: Option<Cells>,
+}
 impl Default for Trail { fn default() -> Self { Self::new() } }
 const fn i(x: usize, y: usize) -> usize { y * TILES_X + x }
 
 impl Trail {
-    pub fn new() -> Trail { Trail { tiles: (0..TILES_X * TILES_Y).map(|_| None).collect() } }
-    pub fn clear(&mut self) { self.tiles.fill_with(|| None); }
+    pub fn new() -> Trail { Trail { tiles: (0..TILES_X * TILES_Y).map(|_| None).collect(), arriving: None } }
+    pub fn clear(&mut self) { self.arriving = None; self.tiles.fill_with(|| None); }
     /// The tile is looked at with every picture.
     pub fn holds(&self, x: usize, y: usize) -> bool { self.tiles[i(x, y)].is_some() }
     /// The tile or one beside it is: an app's thick or smoothed line may reach there.
     pub fn is_near(&self, x: usize, y: usize) -> bool { Cells::one(x, y).grown(TILES_X, TILES_Y).iter().any(|(x, y)| self.holds(x, y)) }
     /// The pen drew in this box.
     pub fn passed(&mut self, r: Rect, t: f64) {
-        for (x, y) in Cells::of(r, TILE).iter() { self.tiles[i(x, y)].get_or_insert(Waiting { t, new: true, seen: None, held: vec![] }).t = t; }
+        for (x,y) in Cells::of(r,TILE).iter() {
+            let tile = &mut self.tiles[i(x,y)];
+            if let Some(w) = tile { w.t = t; continue; }
+            let cell = Cells::one(x,y);
+            self.arriving = Some(self.arriving.map_or(cell, |b| b.join(cell)));
+            *tile = Some(Waiting { t, new:true, seen:None, held:vec![] });
+        }
     }
     /// Remembers which of the tiles the pen just came to are blank: they need not go before something is there. What is in the
     /// others may be old, or a quick app's new ink.
     pub fn arrive(&mut self, host: &mut dyn Host) {
-        self.look_at(host, |w| w.new, |_, w, now| { w.new = false; w.seen = (now == BLANK).then_some(BLANK); });
+        let Some(at) = self.arriving else { return };
+        if self.look_at(host, Some(at), |_, w, now| {
+            w.new = false;
+            w.seen = (now == BLANK).then_some(BLANK);
+        }) { self.arriving = None; }
     }
     /// The app shows a new picture: the tiles that look different in it, and those beside them that the pen went on to. The
     /// next picture may come up during the send; the driver then copies that one, and its ink is there.
@@ -55,7 +70,7 @@ impl Trail {
         for w in &mut self.tiles { w.take_if(|w| t - w.t > WAIT_S); }
         let mut goes = vec![false; self.tiles.len()];
         let mut ink = vec![];
-        self.look_at(host, |_| true, |at, w, now| if w.seen.replace(now) != Some(now) { ink.push((at, w.t)); });
+        self.look_at(host, None, |at, w, now| if w.seen.replace(now) != Some(now) { ink.push((at, w.t)); });
         for ((x, y), since) in ink {
             for (x, y) in Cells::one(x, y).grown(TILES_X, TILES_Y).iter() { goes[i(x, y)] |= self.tiles[i(x, y)].as_ref().is_some_and(|w| w.t >= since); }
         }
@@ -82,22 +97,32 @@ impl Trail {
             let mut some: Vec<_> = self.tiles[i(0, ty)..i(0, ty) + TILES_X].iter_mut().enumerate().filter_map(|(x, w)| Some((x, w.as_mut()?, BLANK))).collect();
             for run in some.chunk_by_mut(|a, b| a.0 + 1 == b.0) {
                 let at = Cells { l: run[0].0, t: ty, r: run[run.len() - 1].0, b: ty }.pixels(TILE);
-                for y in (at.y..at.y + at.h).step_by(every as usize) {
-                    host.read(buffer, Rect { y, h: 1, ..at }, &mut |p| for (x, _, sum) in run.iter_mut() { let c = Cells::one(*x, ty).pixels(TILE); *sum = look(p, Rect { y, h: 1, ..c }, *sum); });
-                }
+                host.sample_rows(buffer, at, every, &mut |y, p| {
+                    for (x, _, sum) in run.iter_mut() {
+                        let c = Cells::one(*x, ty).pixels(TILE);
+                        *sum = look(p, Rect { y, h: 1, ..c }, *sum);
+                    }
+                });
             }
             for (_, w, sum) in some { then(w, sum); }
         }
     }
     /// Tiles side by side are read in one go.
-    fn look_at(&mut self, host: &mut dyn Host, which: impl Fn(&Waiting) -> bool, mut then: impl FnMut((usize, usize), &mut Waiting, u64)) {
-        let mut some: Vec<_> = self.tiles.iter_mut().enumerate().filter_map(|(k, w)| Some((k % TILES_X, k / TILES_X, w.as_mut().filter(|w| which(w))?))).collect();
-        if some.is_empty() { return; }
-        let Some(buffer) = host.on_screen() else { return };
+    fn look_at(&mut self, host: &mut dyn Host, arriving: Option<Cells>, mut then: impl FnMut((usize, usize), &mut Waiting, u64)) -> bool {
+        let range = arriving.map_or(0..self.tiles.len(), |r| i(r.l,r.t)..i(r.r,r.b)+1);
+        let start = range.start;
+        let mut some: Vec<_> = self.tiles[range].iter_mut().enumerate().filter_map(|(j,w)| {
+            let k = start+j;
+            Some((k%TILES_X,k/TILES_X,w.as_mut().filter(|w| arriving.is_none() || w.new)?))
+        }).collect();
+        if some.is_empty() { return true; }
+        let Some(buffer) = host.on_screen() else { return false };
+        let mut complete = true;
         for run in some.chunk_by_mut(|a, b| (a.0 + 1, a.1) == (b.0, b.1)) {
             let at = Cells { l: run[0].0, t: run[0].1, r: run[run.len() - 1].0, b: run[0].1 }.pixels(TILE);
-            host.read(buffer, at, &mut |p| for (x, y, w) in run.iter_mut() { let now = look(p, Cells::one(*x, *y).pixels(TILE), BLANK); then((*x, *y), w, now); });
+            complete &= host.read(buffer, at, &mut |p| for (x, y, w) in run.iter_mut() { let now = look(p, Cells::one(*x, *y).pixels(TILE), BLANK); then((*x, *y), w, now); });
         }
+        complete
     }
 }
 
@@ -107,9 +132,9 @@ mod tests {
     use crate::host::{BufferId, Event, PenNow, Why};
     use crate::{Request, H, W};
 
-    struct Page(Vec<u8>);
+    struct Page(Vec<u8>, bool);
     impl Page {
-        fn new() -> Page { Page(vec![255; (W * H * 4) as usize]) }
+        fn new() -> Page { Page(vec![255; (W * H * 4) as usize], true) }
         /// A little ink in a tile.
         fn ink(&mut self, x: u32, y: u32, shade: u8) { let mut p = Picture::new(&mut self.0, W as usize * 4); for i in 0..8 { p.set(x * TILE + 10 + i, y * TILE + 10, shade); } }
     }
@@ -118,7 +143,11 @@ mod tests {
         fn pen_event(&mut self) -> Option<Event> { None }
         fn pen_now(&mut self) -> Option<PenNow> { None }
         fn on_screen(&mut self) -> Option<BufferId> { Some(0) }
-        fn read(&mut self, _: BufferId, _: Rect, f: &mut dyn FnMut(&Picture)) -> bool { f(&Picture::new(&mut self.0, W as usize * 4)); true }
+        fn read(&mut self, _: BufferId, _: Rect, f: &mut dyn FnMut(&Picture)) -> bool {
+            if !self.1 { return false; }
+            f(&Picture::new(&mut self.0, W as usize * 4));
+            true
+        }
         fn edit(&mut self, _: BufferId, _: Rect, _: &mut dyn FnMut(&mut Picture)) -> bool { false }
         fn send(&mut self, _: Request, _: Why) -> bool { false }
     }
@@ -128,6 +157,23 @@ mod tests {
         for i in 0..tiles { t.passed(Cells::one(2 + 2 * i, 5).pixels(TILE), i as f64 / 10.0); }
         t.arrive(page);
         t
+    }
+
+    #[test]
+    fn newly_visited_tiles_are_retried_after_a_failed_read() {
+        let mut page = Page::new();
+        let mut trail = Trail::new();
+        trail.passed(Cells::one(1, 4).pixels(TILE), 0.0);
+        page.1 = false;
+        trail.arrive(&mut page);
+        assert!(trail.arriving.is_some());
+        page.1 = true;
+        trail.passed(Cells::one(3, 5).pixels(TILE), 0.01);
+        trail.arrive(&mut page);
+        assert!(trail.arriving.is_none());
+        assert!(trail.changed(0.02, &mut page).is_empty());
+        page.ink(1, 4, 0);
+        assert_eq!(trail.changed(0.03, &mut page), vec![(1, 4)]);
     }
 
     #[test]

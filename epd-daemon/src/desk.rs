@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What is in front of the user, put together from the events and the helper's `state` file.
 use crate::{feed::Event, helper::stock::Mode, window::{self, SETTINGS}};
-use epd_engine::{engine::{Front, Pad}, refresh::Style};
+use epd_engine::{engine::{Front, Pad, TrialMode}, refresh::Style};
 
 /// These show their strokes and pages themselves, through the request ring.
 const THEMSELVES: [&str; 2] = ["com.bookedos.inknotes", "com.bookedos.reader"];
@@ -13,6 +13,22 @@ pub struct Desk { pub app: String, page: String, /** The app and page the `state
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum News { /** The Quick Panel is up: show it fast. */ Panel, /** It has gone: clean what it leaves behind. */ PanelGone }
+
+/// Keep the original Pen Demo switches scoped to that app. Global fast start
+/// is an explicit experiment because Android doesn't tell us the selected tool.
+pub fn ink_mode(setting: &str, front: &Front, awake: bool) -> TrialMode {
+    if !awake || front.locked || !front.follow_pen || front.pad.is_some() {
+        return TrialMode::Off;
+    }
+    let demo = front.app == "com.bookedos.pendemo";
+    match setting {
+        "all" => TrialMode::PlainBlackPen,
+        "auto" => TrialMode::ObserveFirst,
+        "1" if demo => TrialMode::ObserveFirst,
+        "plain-black-pen" if demo => TrialMode::PlainBlackPen,
+        _ => TrialMode::Off,
+    }
+}
 
 impl Desk {
     /// Lines `name=value` of the helper. The app it names counts when that changes: the events are quicker, but when they are
@@ -63,6 +79,35 @@ impl Desk {
 mod tests {
     use super::*;
     fn window(d: &mut Desk, app: &str, page: &str) -> Option<News> { d.event(Event::Window { app: app.into(), page: Some(page.into()), locked: Some(false) }) }
+    #[test]
+    fn global_ink_preserves_app_owned_pads_and_existing_exclusions() {
+        let mut d = Desk::default();
+        for app in ["com.adilhanney.saber", "org.fossify.paint", "org.lineageos.jelly", "org.draw"] {
+            window(&mut d, app, "Canvas");
+            let mut f = d.front(0.0);
+            assert_eq!(ink_mode("all", &f, true), TrialMode::PlainBlackPen);
+            assert_eq!(ink_mode("auto", &f, true), TrialMode::ObserveFirst);
+            for setting in ["", "0", "1", "plain-black-pen", "unknown"] {
+                assert_eq!(ink_mode(setting, &f, true), TrialMode::Off);
+            }
+            assert_eq!(ink_mode("all", &f, false), TrialMode::Off);
+            f.pad = Some(Pad { area: epd_engine::Rect::ALL, brush: Default::default() });
+            assert_eq!(ink_mode("all", &f, true), TrialMode::Off);
+        }
+        window(&mut d, "com.bookedos.pendemo", "Canvas");
+        assert_eq!(ink_mode("1", &d.front(0.0), true), TrialMode::ObserveFirst);
+        assert_eq!(ink_mode("plain-black-pen", &d.front(0.0), true), TrialMode::PlainBlackPen);
+        d.locked = true;
+        assert_eq!(ink_mode("all", &d.front(0.0), true), TrialMode::Off);
+        for app in [THEMSELVES[0], THEMSELVES[1], SETTINGS, "com.android.launcher3"] {
+            window(&mut d, app, "Page");
+            assert_eq!(ink_mode("all", &d.front(0.0), true), TrialMode::Off);
+        }
+        window(&mut d, "org.draw", "Canvas");
+        d.event(Event::Night(true));
+        assert_eq!(ink_mode("all", &d.front(0.0), true), TrialMode::Off);
+    }
+
     #[test]
     fn the_quick_panel_comes_and_goes() {
         let mut d = Desk::default();

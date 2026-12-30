@@ -55,7 +55,21 @@ fn unknown(k: &str) -> String { format!("no setting {k:?} here; known: {}", Conf
 /// The engine's main loop until `end`. `look` sees the world at each of the moments `stops`. Gives back the engine's counters.
 pub fn run(w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look: &mut dyn FnMut(&World)) -> Result<Vec<(&'static str, i64)>, String> {
     let mut c = Config::default();
-    for (k, v) in conf { if !c.set(k, *v) { return Err(unknown(k)); } }
+    use epd_engine::engine::TrialMode;
+    let mut device_trial = TrialMode::Off;
+    for (k, v) in conf {
+        if k == "adaptive_trial" {
+            device_trial = match *v {
+                0 => TrialMode::Off, 1 => TrialMode::ObserveFirst, 2 => TrialMode::PlainBlackPen,
+                _ => return Err("adaptive_trial must be 0, 1 or 2".into()),
+            };
+            continue;
+        }
+        if !c.set(k, *v) { return Err(unknown(k)); } }
+    if device_trial != TrialMode::Off && !w.notes {
+        if let Some(trace) = &mut w.ink_trace { trace.enable_device_scoring()?; }
+    }
+    let observe_pen = c.pen_eager;
     let mut e = Engine::new(c, Digitizer { x: W as i32 - 1, y: H as i32 - 1 });
     let mut front = Front { app: "sim.app".into(), pad: w.notes.then(|| Pad { area: Rect::ALL, brush: Brush::default() }), follow_pen: !w.notes, ..Front::default() };
     e.front(front.clone());
@@ -82,8 +96,13 @@ pub fn run(w: &mut World, conf: &[(String, i32)], end: f64, stops: &[f64], look:
             e.front(front.clone());
         }
         let t = w.now;
+        if let Some(trace) = &mut w.ink_trace { trace.observe(t, &w.buffers[w.front].px, w.lost, observe_pen && front.follow_pen && front.pad.is_none()); }
+        e.adaptive_trial(if front.follow_pen && front.pad.is_none() && e.display_on() { device_trial } else { TrialMode::Off });
         e.pass(w, new);
+        if w.ink_trace.is_some() { w.repair_ink(); }
         e.pause(t - active)
     });
-    Ok(e.counters().to_vec())
+    let mut counters = e.counters().to_vec();
+    if device_trial != TrialMode::Off { counters.push(("adaptive_sends", e.reconstructed())); }
+    Ok(counters)
 }

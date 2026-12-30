@@ -86,7 +86,16 @@ impl Tablet {
     pub fn held(&self) -> Vec<u32> { self.screen.held() }
     /// A box, in step with what the graphics chip wrote and, after a change, with what the panel driver reads.
     pub fn rows(&mut self, name: u32, at: Rect, change: bool, f: &mut dyn FnMut(&mut Picture)) -> bool {
+        // Also used for edits, which must cover every row.
         self.screen.part(name, at.x..at.x + at.w, at.y..at.y + at.h, change, |bytes, pitch| f(&mut Picture::new(bytes, pitch)))
+    }
+    /// Flush just the sampled rows, with one memory barrier per run.
+    pub fn sample_rows(&mut self, name: u32, at: Rect, every: u32, f: &mut dyn FnMut(u32, &Picture)) {
+        let rows = (at.y..at.y + at.h).step_by(every as usize);
+        self.screen.part(name, at.x..at.x + at.w, rows.clone(), false, |bytes, pitch| {
+            let picture = Picture::new(bytes, pitch);
+            for y in rows { f(y, &picture); }
+        });
     }
 }
 
