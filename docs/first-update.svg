@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="288" viewBox="0 0 900 288" font-family="system-ui, sans-serif" fill="#15232b" font-size="16">
+  <title>Delay from first app draw to first covering update on the BOOX Go 10.3</title>
+  <desc>One dot per stroke. Rust ranges from 97.5 to 114.4 milliseconds across 15 strokes. Optimized C ranges from 119.4 to 463.5 milliseconds across five strokes. Lower is better.</desc>
+  <!-- From benchmark/results/strokes.csv. Each horizontal unit is 1/1.35 ms. Vertical offsets separate overlapping dots. -->
+  <rect width="900" height="288" rx="12" fill="#f7f9fa"/>
+  <text x="24" y="31" font-size="19" font-weight="700">Time to first update</text>
+  <text x="862" y="31" text-anchor="end" fill="#46535e">One dot per stroke · lower is better</text>
+  <path d="M185 47V244 M320 47V244 M455 47V244 M590 47V244 M725 47V244 M860 47V244 M185 244H860" stroke="#cdd6da" fill="none"/>
+  <path d="M24 165H860" stroke="#dce3e6"/>
+  <text x="24" y="100" font-weight="700" fill="#006e60" font-size="19">Rust</text>
+  <text x="24" y="124">105.7 ms median</text>
+  <text x="24" y="202" font-weight="700" font-size="19">Optimized C</text>
+  <text x="24" y="226">189.9 ms median</text>
+  <g transform="translate(185 105)" fill="#006e60">
+    <circle cx="131.63" cy="0" r="4.7"><title>97.5 ms</title></circle>
+    <circle cx="132.03" cy="-11" r="4.7"><title>97.8 ms</title></circle>
+    <circle cx="134.87" cy="11" r="4.7"><title>99.9 ms</title></circle>
+    <circle cx="135.54" cy="-22" r="4.7"><title>100.4 ms</title></circle>
+    <circle cx="135.95" cy="22" r="4.7"><title>100.7 ms</title></circle>
+    <circle cx="140.53" cy="-33" r="4.7"><title>104.1 ms</title></circle>
+    <circle cx="141.88" cy="33" r="4.7"><title>105.1 ms</title></circle>
+    <circle cx="142.7" cy="0" r="4.7"><title>105.7 ms</title></circle>
+    <circle cx="143.1" cy="-11" r="4.7"><title>106 ms</title></circle>
+    <circle cx="145.94" cy="11" r="4.7"><title>108.1 ms</title></circle>
+    <circle cx="147.15" cy="-22" r="4.7"><title>109 ms</title></circle>
+    <circle cx="147.56" cy="22" r="4.7"><title>109.3 ms</title></circle>
+    <circle cx="153.5" cy="-33" r="4.7"><title>113.7 ms</title></circle>
+    <circle cx="154.03" cy="0" r="4.7"><title>114.1 ms</title></circle>
+    <circle cx="154.44" cy="-11" r="4.7"><title>114.4 ms</title></circle>
+  </g>
+  <g transform="translate(185 207)" fill="#505b68">
+    <circle cx="161.19" cy="0" r="4.7"><title>119.4 ms</title></circle>
+    <circle cx="197.64" cy="0" r="4.7"><title>146.4 ms</title></circle>
+    <circle cx="256.37" cy="0" r="4.7"><title>189.9 ms</title></circle>
+    <circle cx="539.6" cy="0" r="4.7"><title>399.7 ms</title></circle>
+    <circle cx="625.73" cy="0" r="4.7"><title>463.5 ms</title></circle>
+  </g>
+  <g text-anchor="middle" fill="#46535e">
+    <text x="185" y="270">0 ms</text>
+    <text x="320" y="270">100 ms</text>
+    <text x="455" y="270">200 ms</text>
+    <text x="590" y="270">300 ms</text>
+    <text x="725" y="270">400 ms</text>
+    <text x="860" y="270">500 ms</text>
+  </g>
+</svg>
