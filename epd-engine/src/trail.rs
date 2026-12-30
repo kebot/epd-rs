@@ -2,7 +2,7 @@
 //! The tiles the pen passed, waiting for the app's ink. An app may show it at once or half a second later, in bursts, some
 //! pixels beside the pen; so each of these tiles is looked at with every new picture, and goes when it looks different.
 use crate::{area::{Cells, TILE, TILES_X, TILES_Y}, host::{BufferId, Host}};
-use epd_hal::{Picture, Rect};
+use crate::{Picture, Rect};
 
 /// Ink that has not come by then is left to the clean-up.
 pub const WAIT_S: f64 = 1.0;
@@ -105,7 +105,7 @@ impl Trail {
 mod tests {
     use super::*;
     use crate::host::{BufferId, Event, PenNow, Why};
-    use epd_hal::{Request, H, W};
+    use crate::{Request, H, W};
 
     struct Page(Vec<u8>);
     impl Page {

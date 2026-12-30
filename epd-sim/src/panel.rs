@@ -3,15 +3,20 @@
 //! tests/driver_model.rs holds them against the tablet's own numbers.
 use serde::Serialize;
 
-/// Panel pixels: X runs down the page, Y from its right edge to its left.
-pub const W: usize = 2480;
-pub const H: usize = 1860;
-/// One panel frame, seconds.
-pub const FRAME_S: f64 = 1.0 / 85.0;
+/// The engine's panel, as indices: X runs down the page, Y from its right edge to its left.
+pub const W: usize = epd_engine::W as usize;
+pub const H: usize = epd_engine::H as usize;
+pub use epd_engine::timing::FRAME_S;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Why { Pen, White, Greys, Settle, Live, Clean, Asked, Sleep, Test }
+impl From<epd_engine::host::Why> for Why {
+    fn from(w: epd_engine::host::Why) -> Why {
+        use epd_engine::host::Why as E;
+        match w { E::Pen => Why::Pen, E::White => Why::White, E::Greys => Why::Greys, E::Settle => Why::Settle, E::Live => Why::Live, E::Clean => Why::Clean, E::Asked => Why::Asked, E::Sleep => Why::Sleep }
+    }
+}
 
 /// How sure a rule is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
@@ -24,7 +29,7 @@ pub struct Rule { pub id: &'static str, pub basis: Basis, pub rule: &'static str
 pub const RULES: &[Rule] = &[
     Rule { id: "sixteen-levels", basis: Basis::Measured, rule: "The driver compares in 16 levels: a step inside one level is no change.", evidence: "clean-up after 0>8, 255>248, 255>240: 0 frames; after 0>16, 255>236: 29 (2026-12-26)" },
     Rule { id: "compares-with-last-sent", basis: Basis::Measured, rule: "A partial update drives only pixels that differ from the last picture the driver was sent there.", evidence: "grey sent fast, then the quality pass: 0 frames for shades 30, 64, 128, 236" },
-    Rule { id: "frames", basis: Basis::Measured, rule: "Fast 13 frames, quality 29, at 85 a second; by temperature as in go103_frames.", evidence: "counted for every send of the chart test" },
+    Rule { id: "frames", basis: Basis::Measured, rule: "Fast 13 frames, quality 29, at 85 a second; by temperature as in epd_engine::timing::frames.", evidence: "counted for every send of the chart test" },
     Rule { id: "copy-in-call", basis: Basis::Measured, rule: "The picture is copied during the update call.", evidence: "picture put back right after the call: 12 of 12 right" },
     Rule { id: "call-time", basis: Basis::Measured, rule: "The call takes 12 ms, 2.5 ms when it follows the one before at once.", evidence: "8.9 to 15.1 ms apart, 2.3 to 2.8 ms after four sends in a row" },
     Rule { id: "fast-end", basis: Basis::Measured, rule: "Fast updates of one place overlap; each ends 180 ms after its own call.", evidence: "171 to 204 ms at gaps of 12 to 90 ms" },
@@ -57,17 +62,18 @@ pub struct Update {
     pub swapped: bool,
 }
 
+/// An update still driving: when it ends, its number, and the pixels that land with it and their greys.
+type UnderWay = (f64, u32, Vec<(u32, u8)>);
+
 pub struct Panel {
     /// What the driver believes is shown and what the glass shows, 0 black to 15 white.
     pub believed: Vec<u8>, pub glass: Vec<u8>,
     /// The newest update that has landed on each pixel: an older one ending later does not undo it.
-    landed: Vec<u32>, under_way: Vec<(f64, u32, Vec<(u32, u8)>)>,
+    landed: Vec<u32>, under_way: Vec<UnderWay>,
     pub updates: Vec<Update>, pub celsius: i32, last_call_end: f64,
 }
 
 pub fn level(luma: u8) -> u8 { luma >> 4 }
-
-extern "C" { fn sim_frames(wave: i32, celsius: i32) -> i32; }
 
 impl Panel {
     pub fn new(page: &[u8]) -> Panel {
@@ -92,7 +98,8 @@ impl Panel {
                 if wave == 2 || l == 0 || l == 15 { draw.push((i as u32, l)); }
             }
         }
-        let frames = if changed > 0 { unsafe { sim_frames(wave as i32, self.celsius) as u32 } } else { 0 };
+        let w = match wave { 1 => epd_engine::Wave::Fast, 4 => epd_engine::Wave::Fastest, _ => epd_engine::Wave::Quality };
+        let frames = if changed > 0 { epd_engine::timing::frames(w, self.celsius) } else { 0 };
         let done = match (frames, wave) { (0, _) => copied, (f, 2) => call + 0.10 + f as f64 * FRAME_S, (f, _) => call + 0.027 + f as f64 * FRAME_S };
         self.under_way.push((done, n, draw));
         self.updates.push(Update { n, why, wave, full, at, call, copied, back: copied, done, changed, frames, swapped });

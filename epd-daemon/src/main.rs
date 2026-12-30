@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `epdbridge` on the Go 10.3. Started without `--display` it looks after two programs:
-//!   itself with `--display`: the engine, all that is drawn;
-//!   `epdbridge-c --helper`: the rest of the C engine's jobs, the Quick Panel's tiles and the like, no drawing.
-//! If the engine ends or hangs three times within a minute, the whole C engine takes this program's place.
+//! `epdbridge` on the Go 10.3. Started by init, it looks after two programs, both itself:
+//!   `--display`: the engine, all that is drawn;
+//!   `--helper`: what E-Ink Settings asks for that needs the system's rights, and the `state` file; nothing drawn.
+//! An engine that ends or hangs is started again; after three failures within a minute, it rests 30 s first.
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn main() { eprintln!("epdbridge runs on the tablet; its tests run anywhere"); }
 
@@ -16,9 +16,8 @@ fn main() {
         }
         return;
     }
-    let e = look_after::run();
-    epd_daemon::say!("epdbridge: {e}");
-    std::process::exit(1);
+    if std::env::args().any(|a| a == "--helper") { epd_daemon::helper::shell::run(); return; }
+    look_after::run()
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]

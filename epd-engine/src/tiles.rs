@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which tiles are to be sent, and which were just sent. Nothing marked is ever dropped: a tile held back goes with a later send.
 use crate::area::{common, group, Cells, TILE, TILES_X, TILES_Y};
-use epd_hal::Rect;
+use crate::Rect;
 
 const N: usize = TILES_X * TILES_Y;
 const fn i(x: usize, y: usize) -> usize { y * TILES_X + x }
@@ -40,7 +40,7 @@ impl Tiles {
         let free = |x: usize, y: usize| self.held_until[i(x, y)] <= t;
         let inked = |c: Cells| c.iter().any(|(x, y)| self.ink[i(x, y)]);
         let ready = || Cells { l: 0, t: 0, r: TILES_X - 1, b: TILES_Y - 1 }.iter().filter(|(x, y)| wanted(*x, *y) && free(*x, *y));
-        let Some(all) = ready().map(|(x, y)| Cells::one(x, y)).reduce(Cells::add) else { return vec![] };
+        let Some(all) = ready().map(|(x, y)| Cells::one(x, y)).reduce(Cells::join) else { return vec![] };
         // One update for everything where that wastes little and covers no tile still held.
         if all.count() <= ready().count() * 2 && all.iter().all(|(x, y)| free(x, y)) { return vec![Run { cells: all, ink: inked(all) }]; }
         let mut taken = [false; N];
@@ -68,7 +68,7 @@ impl Tiles {
 
     /// The box round the tiles in doubt, which are so no longer: they go once more in black and white before any greys.
     pub fn take_doubt(&mut self) -> Option<Rect> {
-        let round = (0..N).filter(|k| std::mem::take(&mut self.doubt[*k])).map(|k| Cells::one(k % TILES_X, k / TILES_X)).reduce(Cells::add);
+        let round = (0..N).filter(|k| std::mem::take(&mut self.doubt[*k])).map(|k| Cells::one(k % TILES_X, k / TILES_X)).reduce(Cells::join);
         round.map(|c| c.pixels(TILE))
     }
     pub fn any_fast(&self) -> bool { self.fast.contains(&true) }
@@ -78,7 +78,7 @@ impl Tiles {
     /// A quality update went over the whole of these tiles.
     pub fn forget_fast(&mut self) { self.fast = [false; N]; }
     /// Makes the fast tiles of a box white, and nothing else.
-    pub fn whiten(&self, at: Rect, p: &mut epd_hal::Picture) {
+    pub fn whiten(&self, at: Rect, p: &mut crate::Picture) {
         for c in Cells::of(at, TILE).iter().filter(|c| self.fast[i(c.0, c.1)]) {
             let Some(r) = common(Cells::one(c.0, c.1).pixels(TILE), at) else { continue };
             for y in r.y..r.y + r.h { p.row_mut(r.x, y, r.w).fill(255); }
@@ -135,8 +135,8 @@ mod tests {
         let mut t = Tiles::new();
         t.mark(at(1, 1), Mark::App);
         let run = t.due(1.0, true, true)[0]; t.sent(&run, 1.0, true, false);
-        let mut px = vec![7u8; epd_hal::W as usize * 4 * epd_hal::H as usize];
-        let mut p = epd_hal::Picture::new(&mut px, epd_hal::W as usize * 4);
+        let mut px = vec![7u8; crate::W as usize * 4 * crate::H as usize];
+        let mut p = crate::Picture::new(&mut px, crate::W as usize * 4);
         t.whiten(Rect { x: 40, y: 20, w: 100, h: 100 }, &mut p);
         for y in 0..150 { for x in 0..150 { assert_eq!(p.luma(x, y) == 255, (40..64).contains(&x) && (32..64).contains(&y), "{x},{y}"); } }
     }

@@ -2,7 +2,7 @@
 //! A pen in an app that draws its own ink: where the pen passed, each new picture's ink is sent at once (`trail`), and the rest
 //! of the screen is looked at now and then for what the app draws elsewhere (a shape's far corner, a panel).
 use crate::{area::{around, Cells, Region, BLOCK, BLOCKS_X, BLOCKS_Y, TILE}, host::Host, ink::{Point, SUB}, tiles::{Mark, Tiles}, trail::{Trail, WAIT_S}, watch::{Changed, Watch}};
-use epd_hal::{Rect, H, W};
+use crate::{Rect, H, W};
 
 /// A trail's margin: apps draw a little behind and beside the pen.
 const PAD: i32 = 20;
@@ -96,6 +96,7 @@ impl Follow {
     /// Looks at the next part of the screen, if it is time: with each new picture, and with each turn once the pen is up
     /// (`moved` is None) and none came for a moment. `shown`: when the last one came. What changed goes into `owed` for the
     /// clean-up, and into the tiles.
+    #[allow(clippy::too_many_arguments)]   // the engine's parts it changes, each borrowed on its own
     pub fn look(&mut self, t: f64, shown: f64, moved: Option<(i32, i32)>, host: &mut dyn Host, watch: &mut Watch, tiles: &mut Tiles, owed: &mut Region) {
         if !self.live(t) { self.look = None; return; }
         if shown < t && (moved.is_some() || t - shown < NO_MORE_S) { return; }

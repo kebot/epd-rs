@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What changed on the screen, by the mean brightness of each 8 x 8 block against the last picture looked at.
 use crate::area::{Cells, BLOCK, BLOCKS_X, BLOCKS_Y};
-use epd_hal::{Picture, Rect, H, W};
+use crate::{Picture, Rect, H, W};
 use std::ops::Range;
 
 const N: usize = BLOCKS_X * BLOCKS_Y;
@@ -17,7 +17,7 @@ impl Changed {
     pub fn add(&mut self, x: usize, y: usize) {
         self.seen[y * BLOCKS_X + x] = true;
         self.count += 1;
-        self.round = Some(self.round.map_or(Cells::one(x, y), |r| r.add(Cells::one(x, y))));
+        self.round = Some(self.round.map_or(Cells::one(x, y), |r| r.join(Cells::one(x, y))));
     }
 }
 
@@ -45,7 +45,7 @@ impl Watch {
         for by in rows {
             for (bx, now) in means(p, by).into_iter().enumerate() {
                 let k = by * BLOCKS_X + bx;
-                if now.abs_diff(self.known[k]) > STEP { out.add(bx, by); round = Some(round.map_or(Cells::one(bx, by), |r| r.add(Cells::one(bx, by)))); }
+                if now.abs_diff(self.known[k]) > STEP { out.add(bx, by); round = Some(round.map_or(Cells::one(bx, by), |r| r.join(Cells::one(bx, by)))); }
                 self.known[k] = now;
             }
         }

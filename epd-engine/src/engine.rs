@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The engine: one `pass` for each turn of the daemon's loop.
 use crate::{area::{around, Region, BLOCKS_Y}, ask::{big, drives_all, Ask, Asks}, asleep::{Screen, Step}, follow::Follow, host::{change, change_shown, send_prepared, undo, BufferId, Host, Sent, Why}, ink::{Brush, Ink, SUB}, pen::{Digitizer, Do, Pen}, redraw::{Done, Quiet, Redraw}, refresh::{Due, Now, Refresh, Style}, tiles::{Mark, Tiles}, touch::Touch, watch::{Changed, Watch}};
-use epd_hal::{Mode, Picture, Rect, Request, Wave, H, W};
+use crate::{Mode, Picture, Rect, Request, Wave, H, W};
 
 /// Settings, under the names epd.conf has.
 #[derive(Clone, Debug)]
@@ -18,6 +18,8 @@ pub struct Config {
     pub predict_ms: i32,
 }
 impl Config {
+    /// The names `set` knows.
+    pub const NAMES: [&'static str; 5] = ["go103_flight_ms", "ink_min_ms", "pen_eager", "pen_idle_full_ms", "predict_ms"];
     /// By its name in epd.conf. False: not one of the engine's.
     pub fn set(&mut self, name: &str, value: i32) -> bool {
         match name {
@@ -52,8 +54,8 @@ pub struct Front {
 }
 
 pub struct Engine {
-    pub config: Config, front: Front,
-    pub pen: Pen, pub touch: Touch, pub ink: Ink, pub tiles: Tiles, pub follow: Follow, pub redraw: Redraw, pub refresh: Refresh, pub asks: Asks, pub screen: Screen, watch: Watch,
+    pub(crate) config: Config, front: Front,
+    pub(crate) pen: Pen, pub(crate) touch: Touch, pub(crate) ink: Ink, pub(crate) tiles: Tiles, pub(crate) follow: Follow, pub(crate) redraw: Redraw, pub(crate) refresh: Refresh, pub(crate) asks: Asks, pub(crate) screen: Screen, watch: Watch,
     sent_at: f64, strokes_in: String,
     /// This stroke is ours to draw; its first mark is still to come.
     inking: bool, first: bool,
@@ -160,6 +162,22 @@ impl Engine {
         }
     }
 
+    /// The settings, and how many updates go between two clean passes, as epd.conf has them now.
+    pub fn configure(&mut self, config: Config, clean_every: u32) { (self.config, self.refresh.clean_every) = (config, clean_every); }
+    /// Android turned the display on or off.
+    pub fn display(&mut self, on: bool, t: f64) { self.screen.set(on, t); }
+    pub fn display_on(&self) -> bool { self.screen.on() }
+    /// The Quick Panel came up: show it fast.
+    pub fn ask_show(&mut self, t: f64) { self.refresh.ask_show(t); }
+    /// Clean the whole panel at the next chance: what is on the glass is not known.
+    pub fn ask_clean(&mut self) { self.refresh.ask_clean(); }
+    pub fn pen(&self) -> &Pen { &self.pen }
+    pub fn touch(&self) -> &Touch { &self.touch }
+    /// What the engine has counted, under the names the measuring scripts read.
+    pub fn counters(&self) -> [(&'static str, i64); 10] {
+        [("pen_resyncs", self.pen.found), ("syn_dropped", self.pen.lost), ("pen_eager_strokes", self.follow.strokes), ("pen_eager_frames", self.follow.pictures),
+         ("pen_eager_scrolls", self.follow.scrolls), ("pen_eager_aways", self.follow.aways), ("pen_idle_fulls", self.redraw.boxes), ("pen_idle_flips", self.redraw.swaps), ("pred_draws", self.ink.tails_drawn), ("blinks_skipped", self.refresh.blinks())]
+    }
     /// How long the loop may wait for the pen or a finger. `idle`: seconds since anything happened.
     pub fn pause(&self, idle: f64) -> f64 {
         match self.screen {
@@ -220,7 +238,7 @@ impl Engine {
             sent != Sent::Refused
         } else { host.send(request, why) };
         if !taken { self.refresh.owed.add(request.at); return; }   // tried again with the next turn
-        let battery = host.battery();
+        let battery = host.battery_celsius();
         self.refresh.sent(due, request.at, t, host.now(), battery);
         self.copied(host, request.at);
         if self.penned && matches!(due, Due::Settle | Due::Clean) { self.penned = false; self.follow.forget(); }   // ink that comes now is drawn as anything else is
@@ -240,7 +258,7 @@ impl Engine {
         if whole { if let Some((Some(found), _)) = self.known(host) { self.refresh.owed.add(found); } }
         let r = Request { mode: if full { Mode::Full } else { Mode::Changed }, ..Request::quality(a.at) };
         if !host.send(r, Why::Asked) { self.asks.add(Ask { ready: true, ..a }, t); return; }
-        self.refresh.answered(a.at, big(a.at, 1, 4), host.now(), host.battery());
+        self.refresh.answered(a.at, big(a.at, 1, 4), host.now(), host.battery_celsius());
         self.copied(host, a.at);
         if whole { self.ink.clear(); }
     }
@@ -345,4 +363,10 @@ impl Engine {
         let Some(buffer) = host.on_screen() else { return };
         if let Some(area) = self.ink.stamps(buffer, at) { host.edit(buffer, area, &mut |p| self.ink.stamp(buffer, at, white, p)); }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_name_is_a_setting() { let mut c = super::Config::default(); assert!(super::Config::NAMES.iter().all(|n| c.set(n, 1)) && !c.set("other", 1)); }
 }

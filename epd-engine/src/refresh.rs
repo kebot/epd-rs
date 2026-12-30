@@ -3,7 +3,7 @@
 //! finger scrolls or keys are typed, fast ones in black and white, and the greys after. `Refresh` says what is due, from times
 //! alone; `Engine` does it.
 use crate::{area::{common, union, Region}, timing::done_after};
-use epd_hal::{Rect, Wave, H, W};
+use crate::{Rect, Wave, H, W};
 
 /// How an app's changes are shown, chosen by the owner for each app.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -126,9 +126,7 @@ impl Refresh {
         self.first = None;
         if let Some(r) = found { if !self.blink.is_one(t, r, sum) { self.owed.add(r); } }
         let at = if t < self.whole_until && self.owed.get().is_some() { Rect::ALL } else { self.owed.get()? };
-        if is_row(at) && now.tapped {
-            if t < *self.row_until.get_or_insert(t + ROW_S) { return None; }
-        }
+        if is_row(at) && now.tapped && t < *self.row_until.get_or_insert(t + ROW_S) { return None; }
         self.row_until = None;
         Some(at)
     }

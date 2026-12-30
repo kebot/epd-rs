@@ -1,16 +1,16 @@
 # epd-sim
 
-The Go 10.3's display engine on your computer. It runs the **real functions of `../epdbridge/cleanbuild/epdbridge.c`**, cut
-out at build time, against a model of the closed panel driver and the panel. A test takes milliseconds and needs no tablet.
+The Go 10.3's display engine on your computer: `../epd-engine`, against a model of the closed panel driver and the panel. A
+test takes milliseconds and needs no tablet.
 
 ```sh
 cd epd-sim
-cargo test                    # everything, about a second
+cargo test                    # everything, some seconds
 cargo run -- test             # the scenes in scenes/
 cargo run -- help             # epdctl: run, explain, render, view, replay, model
 ```
 
-It needs Rust and a C compiler, on a 64-bit Mac or Linux.
+It needs Rust, on a 64-bit Mac or Linux.
 
 ## Write a test
 
@@ -57,16 +57,13 @@ cargo run -- view scenes/x.toml /tmp/x.html      # step through it in a browser
 cargo run -- test --set go103_flight_ms=60       # another setting
 ```
 
-A good test fails when the engine is wrong. `sh tests/faults.sh` breaks the engine in fifteen ways and expects the suite to
+A good test fails when the engine is wrong. `sh tests/faults.sh` breaks the engine in many ways and expects the suite to
 notice each one; add a line there for a new rule.
 
 ## For agents
 
 - `epdctl` writes JSON to stdout and words to stderr (`explain` writes words). Exit 0 good, 1 a check failed, 2 wrong use.
 - Runs share no state and are repeatable: the same input gives the same updates.
-- After changing the pen path in `epdbridge.c`: `cargo test`, then `sh tests/faults.sh`.
-- A build error "... is not in epdbridge.c any more" means something was renamed: change `VARS` or `FUNCS` in `build.rs`.
-- Test another engine: `EPD_ENGINE_C=/path/epdbridge.c CARGO_TARGET_DIR=/path/t cargo test`.
 
 ## How far to trust it
 
@@ -78,6 +75,6 @@ notice each one; add a line there for a new rule.
 - **Not known:** two measured driver effects have no explanation yet (`same-twice`, `many-boxes`). Ghosting and how black the
   ink is cannot be seen here at all. A change that passes here still needs a look at the tablet.
 - **Covered:** the pen in apps that draw their own ink and the redraw after it; our own Notes, where the engine draws the ink
-  (black pen on a white page). **Stand-ins**, not the engine's code: the main
-  loop's order and the quality pass at rest (`csrc/shim.c` marks them). **Not covered yet:** Notes' other
-  brushes, eraser and dark page, scrolling by finger, page turns, sleep, wake, the dark theme.
+  (black pen on a white page); sleep's picture and the page after a wake. **Stand-in**, not the tablet's code: the loop that
+  turns what the system says into engine calls (`src/host.rs::run` imitates `epd-daemon/src/display.rs`; [docs/adr/0002](../docs/adr/0002-the-simulator-drives-the-engine.md) says how they differ). **Not covered yet:** Notes' other
+  brushes, eraser and dark page, scrolling by finger, page turns, the dark theme.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What happens in a test: a pen, an app, and time. Positions are as the reader holds the tablet: 1860 across, 2480 down.
-use crate::engine::{self, Flip, Op, Pen, Sample, Signal, World};
+use crate::world::{Flip, Op, Pen, Sample, Signal, World};
 use crate::panel::{Rect, Update, H};
 use serde::Deserialize;
 
@@ -91,7 +91,7 @@ impl Stroke {
 enum Act { Stroke(Stroke), Wait(f64), Paint { a: At, b: At, shade: u8 }, Stall(f64), Signal(Signal), Swipe { a: At, b: At, ms: f64, fling_ms: f64 }, Tap(At) }
 
 /// A test's story, written in the order it happens.
-pub struct Scene { pub name: String, app: App, page: Vec<Op>, acts: Vec<Act>, conf: Vec<(String, i32)>, copy_at: f64, celsius: i32, given: Option<(Vec<Sample>, Vec<Flip>)>, kind: engine::Kind }
+pub struct Scene { pub name: String, app: App, page: Vec<Op>, acts: Vec<Act>, conf: Vec<(String, i32)>, copy_at: f64, celsius: i32, given: Option<(Vec<Sample>, Vec<Flip>)> }
 
 const SAMPLE_S: f64 = 0.0031; // the pen's own pace
 const START: f64 = 1.1;
@@ -107,11 +107,9 @@ struct Story { pen: Vec<Sample>, flips: Vec<Flip>, stalls: Vec<(f64, f64)>, end:
     held: Vec<(f64, f64)> }
 
 impl Scene {
-    pub fn new(app: App) -> Scene { Scene { name: "scene".into(), app, page: vec![], acts: vec![], conf: vec![], copy_at: 1.0, celsius: 30, given: None, kind: engine::Kind::from_env() } }
+    pub fn new(app: App) -> Scene { Scene { name: "scene".into(), app, page: vec![], acts: vec![], conf: vec![], copy_at: 1.0, celsius: 30, given: None } }
     /// Recorded input instead of a story; see `recording`.
     pub fn recorded(app: App, pen: Vec<Sample>, flips: Vec<Flip>) -> Scene { Scene { given: Some((pen, flips)), ..Scene::new(app) } }
-    /// Which engine; without this, the one EPD_ENGINE names.
-    pub fn engine(mut self, kind: engine::Kind) -> Scene { self.kind = kind; self }
     pub fn named(mut self, name: &str) -> Scene { self.name = name.into(); self }
     /// What is on the page before anything happens.
     pub fn page(mut self, a: At, b: At, shade: u8) -> Scene { self.page.push(Op::Fill { at: box_to_panel(a, b), shade }); self }
@@ -180,10 +178,10 @@ impl Scene {
                     pen.push(Sample { t, kind: Pen::Up, x: p.0, y: p.1 });
                     pen.push(Sample { t: t + 0.05, kind: Pen::Away, x: p.0, y: p.1 });
                     self.answer(&drawn, strokes % 2 == 0, &mut flips, &mut held);
-                    if self.app.notes && self.kind == engine::Kind::Rust {   // Notes says which box its finished stroke is in
+                    if self.app.notes {   // Notes says which box its finished stroke is in
                         let (xs, ys) = (drawn.iter().map(|d| d.1 .0), drawn.iter().map(|d| d.1 .1));
                         let (l, r, a, b) = (xs.clone().min().unwrap() - 12, xs.max().unwrap() + 12, ys.clone().min().unwrap() - 12, ys.max().unwrap() + 12);
-                        signal(flips.last().unwrap().t + 0.005, Signal::Dry(epd_hal::Rect { x: l.max(0) as u32, y: a.max(0) as u32, w: (r - l.max(0)) as u32, h: (b - a.max(0)) as u32 }.clip().unwrap()));
+                        signal(flips.last().unwrap().t + 0.005, Signal::Dry(epd_engine::Rect { x: l.max(0) as u32, y: a.max(0) as u32, w: (r - l.max(0)) as u32, h: (b - a.max(0)) as u32 }.clip().unwrap()));
                     }
                     strokes += 1;
                     t += 0.06;
@@ -192,7 +190,7 @@ impl Scene {
         }
         flips.sort_by(|a, b| a.t.total_cmp(&b.t));
         flips.dedup_by(|b, a| b.t - a.t < 0.005 && { a.ops.append(&mut b.ops); true });   // one picture of the compositor holds both
-        if self.kind == engine::Kind::Rust {
+        {
             let mut slots: Vec<Flip> = vec![];
             for f in flips {
                 match slots.last_mut() {
@@ -250,12 +248,10 @@ impl Scene {
         let Story { pen, flips, stalls, end: last, held } = self.build();
         let mut w = World::new(&self.page, flips, pen.clone());
         w.signals = self.signals();
-        if self.kind == engine::Kind::C { w.third_buffer(); }
-        if self.kind == engine::Kind::C && !w.signals.is_empty() { return Err("fingers and signals are for the Rust engine".into()); }
-        (w.copy_at, w.panel.celsius, w.stalls, w.notes, w.drawing_s) = (self.copy_at, self.celsius, stalls, self.app.notes, if self.kind == engine::Kind::Rust { self.app.drawing_ms / 1000.0 } else { 0.0 });   // the C engine knows nothing of it: it is held against what was measured and modelled before
+        (w.copy_at, w.panel.celsius, w.stalls, w.notes, w.drawing_s) = (self.copy_at, self.celsius, stalls, self.app.notes, self.app.drawing_ms / 1000.0);
         let end = last + if self.given.is_some() { 0.0 } else { 3.0 };
         let stops: Vec<f64> = stops.iter().map(|ms| START + ms / 1000.0).collect();
-        let counters = engine::run(self.kind, &mut w, &self.conf, end, &stops, look)?;
+        let counters = crate::host::run(&mut w, &self.conf, end, &stops, look)?;
         Ok(Run { name: self.name.clone(), pen, held, counters, world: w })
     }
 }
@@ -265,7 +261,7 @@ pub struct Run { pub name: String, pub pen: Vec<Sample>, held: Vec<(f64, f64)>, 
 
 impl Run {
     pub fn updates(&self) -> &[Update] { &self.world.panel.updates }
-    pub fn counter(&self, name: &str) -> i64 { self.counters.iter().find(|c| c.0 == name).unwrap_or_else(|| panic!("no counter {name:?}; there are {:?}", engine::COUNTERS)).1 }
+    pub fn counter(&self, name: &str) -> i64 { self.counters.iter().find(|c| c.0 == name).unwrap_or_else(|| panic!("no counter {name:?}; there are {:?}", self.counters.iter().map(|c| c.0).collect::<Vec<_>>())).1 }
     /// Milliseconds from the start of the story.
     pub fn ms(t: f64) -> f64 { (t - START) * 1000.0 }
     /// Of each pen sample's ink, seconds from the picture that first held it to the return of its update; None: never sent.

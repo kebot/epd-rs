@@ -3,7 +3,7 @@
 //!
 //! One event a line, times in ms, positions on the panel: `N t x y` the pen lands, `S t x y` moves, `U t` lifts,
 //! `notes` alone on a line: made in our Notes, where the engine draws the ink; `browser`: in Excalidraw; `drawing ms`: how long a picture took to be drawn. `A t s` the app drew all samples up to time s, `P t` a new picture was seen on the plane.
-use crate::engine::{Flip, Op, Pen, Sample};
+use crate::world::{Flip, Op, Pen, Sample};
 use crate::scene::{Run, Scene};
 
 #[derive(Clone, Default)]

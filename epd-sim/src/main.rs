@@ -16,8 +16,7 @@ const HELP: &str = "epdctl: the Go 10.3's display engine on a simulated panel
   --set KEY=N     a setting of epd.conf for this run (go103_flight_ms, pen_idle_full_ms, pen_eager, ink_min_ms, predict_ms)
   --copy-at F     when in the call the driver copies the picture, 0 to 1 (default 1, the worst)
 
-Exit: 0 good, 1 a check failed, 2 wrong use. The same input always gives the same output.
-Another engine: EPD_ENGINE_C=/path/epdbridge.c cargo run -- test";
+Exit: 0 good, 1 a check failed, 2 wrong use. The same input always gives the same output.";
 
 fn stop(msg: &str) -> ! { eprintln!("epdctl: {msg}"); exit(2) }
 
@@ -57,7 +56,7 @@ fn main() {
                 bad += !no.is_empty() as usize;
                 serde_json::json!({ "scene": p, "about": f.about.trim(), "ok": no.is_empty(), "failed": no, "numbers": sum })
             }).collect();
-            show(serde_json::json!({ "scenes": out.len(), "failed": bad, "engine": env!("EPD_ENGINE_SRC"), "results": out }));
+            show(serde_json::json!({ "scenes": out.len(), "failed": bad, "engine": "epd-engine", "results": out }));
             exit((bad > 0) as i32)
         }
         ["run", s] => { let r = go(&load(s).1); show(serde_json::json!({ "numbers": r.summary(), "updates": r.updates() })) }

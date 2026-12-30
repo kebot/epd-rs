@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The simulated panel behind `epd_hal::Display`, the interface the tablet has too: an experiment written once runs on both.
-use crate::panel::{Panel, Rect as Box, Why, FRAME_S, H, W};
-use epd_hal::{Display, Error, Mode, Picture, Rect, Request, Result, Status};
+//! The simulated panel behind `epd_boox::Display`, the interface the tablet has too: an experiment written once runs on both.
+use crate::panel::{Panel, Rect as Area, Why, FRAME_S, H, W};
+use epd_boox::{Display, Error, Result, Status};
+use epd_engine::{Mode, Picture, Rect, Request};
 
 pub struct SimDisplay { pub panel: Panel, bytes: Vec<u8>, now: f64 }
 
@@ -15,7 +16,7 @@ impl Display for SimDisplay {
         let at = r.at.clip().ok_or(Error::OutsidePanel(r.at))?;
         let (call, copied) = (self.now, self.now + self.panel.call_time(self.now));
         let picture = Picture::new(&mut self.bytes, W * 4);
-        let b = Box { x: at.x as usize, y: at.y as usize, w: at.w as usize, h: at.h as usize };
+        let b = Area { x: at.x as usize, y: at.y as usize, w: at.w as usize, h: at.h as usize };
         self.panel.update(call, copied, b, r.wave as u8, r.mode == Mode::Full, Why::Test, false, |x, y| picture.luma(x as u32, y as u32));
         self.panel.call_ended(copied);
         self.wait(copied - call);

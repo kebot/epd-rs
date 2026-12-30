@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Everything the engine needs from outside. The tablet has one (the daemon), the simulator another.
-use epd_hal::{Picture, Rect, Request};
+use crate::{Picture, Rect, Request};
 
 /// Why an update was sent: for logs, statistics and the simulator's `explain`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +19,15 @@ pub enum Why {
     Clean,
     /// An app asked for it.
     Asked,
+    /// The sleep picture.
     Sleep,
+}
+impl Why {
+    pub const ALL: [Why; 8] = [Why::Pen, Why::White, Why::Greys, Why::Settle, Why::Live, Why::Clean, Why::Asked, Why::Sleep];
+    /// Its name in logs and statistics.
+    pub fn name(self) -> &'static str {
+        match self { Why::Pen => "pen", Why::White => "white", Why::Greys => "greys", Why::Settle => "settle", Why::Live => "live", Why::Clean => "clean", Why::Asked => "asked", Why::Sleep => "sleep" }
+    }
 }
 
 /// One event of the pen, as the kernel gives it.
@@ -43,7 +51,7 @@ pub trait Host {
     /// Frames the panel has driven since the start.
     fn frames(&mut self) -> Option<i64> { None }
     /// Degrees.
-    fn battery(&mut self) -> i32 { 25 }
+    fn battery_celsius(&mut self) -> i32 { 25 }
     /// Every buffer held: with the display off nobody says which one the driver takes.
     fn buffers(&mut self) -> Vec<BufferId> { self.on_screen().into_iter().collect() }
     /// One grey byte a pixel, as the panel lies.
@@ -139,8 +147,8 @@ mod tests {
         fn pen_event(&mut self) -> Option<Event> { None }
         fn pen_now(&mut self) -> Option<PenNow> { None }
         fn on_screen(&mut self) -> Option<BufferId> { Some(1) }
-        fn read(&mut self, _: BufferId, _: Rect, f: &mut dyn FnMut(&Picture)) -> bool { f(&Picture::new(&mut self.px, epd_hal::W as usize * 4)); true }
-        fn edit(&mut self, _: BufferId, _: Rect, f: &mut dyn FnMut(&mut Picture)) -> bool { f(&mut Picture::new(&mut self.px, epd_hal::W as usize * 4)); true }
+        fn read(&mut self, _: BufferId, _: Rect, f: &mut dyn FnMut(&Picture)) -> bool { f(&Picture::new(&mut self.px, crate::W as usize * 4)); true }
+        fn edit(&mut self, _: BufferId, _: Rect, f: &mut dyn FnMut(&mut Picture)) -> bool { f(&mut Picture::new(&mut self.px, crate::W as usize * 4)); true }
         fn send(&mut self, _: Request, _: Why) -> bool {
             if let Some((r, v)) = self.next { self.edit(1, r, &mut |p| for y in r.y..r.y + r.h { for px in p.row_mut(r.x, y, r.w).as_chunks_mut::<4>().0 { *px = [v, v, v, 255]; } }); }
             true
@@ -152,10 +160,10 @@ mod tests {
         let (at, half) = (Rect { x: 0, y: 0, w: 64, h: 64 }, Rect { x: 0, y: 0, w: 64, h: 32 });
         // the new picture's shade: another one, the one we had put there, the one that was there before
         for (next, sent) in [(None, Sent::Taken), (Some(40), Sent::Swapped), (Some(255), Sent::Swapped), (Some(200), Sent::Swapped)] {
-            let mut h = Redrawn { px: [200, 200, 200, 255].repeat((epd_hal::W * epd_hal::H) as usize), next: next.map(|v| (half, v)) };
+            let mut h = Redrawn { px: [200, 200, 200, 255].repeat((crate::W * crate::H) as usize), next: next.map(|v| (half, v)) };
             let got = send_prepared(&mut h, Request::fast(at), Why::Live, &mut |r, p| for y in r.y..r.y + r.h { for x in 0..64 { p.set(x, y, 255); } });
             assert_eq!(got, sent, "{next:?}");
-            let p = Picture::new(&mut h.px, epd_hal::W as usize * 4);
+            let p = Picture::new(&mut h.px, crate::W as usize * 4);
             assert_eq!((p.row(5, 5, 1), p.luma(5, 50)), (&[next.unwrap_or(200), next.unwrap_or(200), next.unwrap_or(200), 255][..], 200), "{next:?}");
         }
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a test may ask of a run, and pictures and reasons for when the answer is no.
-use crate::engine::World;
+use crate::world::World;
 use crate::panel::{level, Why, H, W};
 use crate::scene::{at, to_page, to_panel, App, At, Run, Scene, Stroke, Tool};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,7 @@ pub fn glass(w: &World) -> Glass {
         e.1 = [e.1[0].min(px), e.1[1].min(py), e.1[2].max(px), e.1[3].max(py)];
     } }
     let mut v: Vec<_> = tiles.into_values().collect();
-    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.sort_by_key(|a| std::cmp::Reverse(a.0));
     g.places = v.iter().take(8).map(|(_, b)| (b[0], b[1], b[2], b[3])).collect();
     g
 }
@@ -105,7 +105,7 @@ impl Run {
     pub fn explain(&self, p: At) -> String {
         let (x, y) = { let q = to_panel(p); (q.0 as usize, q.1 as usize) };
         let mut ev: Vec<(f64, String)> = vec![];
-        if let Some(s) = self.pen.iter().find(|s| matches!(s.kind, crate::engine::Pen::Down | crate::engine::Pen::Move) && (s.x - x as i32).abs() < 8 && (s.y - y as i32).abs() < 8) { ev.push((s.t, "the pen passes here".into())); }
+        if let Some(s) = self.pen.iter().find(|s| matches!(s.kind, crate::world::Pen::Down | crate::world::Pen::Move) && (s.x - x as i32).abs() < 8 && (s.y - y as i32).abs() < 8) { ev.push((s.t, "the pen passes here".into())); }
         for u in self.updates().iter().filter(|u| u.at.has(x, y)) {
             let why = match u.why { Why::Pen => "the pen is or was near", Why::White => "the pen is away: strokes to white first", Why::Greys => "then their greys", Why::Settle => "the page is at rest: quality pass", Why::Live => "the page moves, or keys are typed", Why::Clean => "a clean of the whole panel", Why::Asked => "the app asked for it", Why::Sleep => "the sleep picture", Why::Test => "asked for by the test" };
             ev.push((u.call, format!("update {} {}{} ({why}): {} pixels changed in its box, {} frames{}", u.n, if u.wave == 2 { "quality" } else { "fast" }, if u.full { ", FULL: flashes" } else { "" }, u.changed, u.frames, if u.swapped { "; the app swapped its picture during the call, so the driver copied the new one unprepared" } else { "" })));
@@ -197,7 +197,9 @@ impl SceneFile {
         let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let f: SceneFile = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut app = match f.app.as_deref().unwrap_or("plain") { "plain" => App::plain(), "ink_api" => App::ink_api(), "dark_grey" => App::dark_grey(), "excalidraw" => App::excalidraw(), "notes" => App::notes(), a => return Err(format!("{}: no app {a:?}: plain, ink_api, excalidraw or notes", path.display())) };
-        if let Some(v) = f.tool { app.tool = v } if let Some(v) = f.shade { app.shade = v } if let Some(v) = f.delay_ms { app.delay_ms = v }
+        if let Some(v) = f.tool { app.tool = v }
+        if let Some(v) = f.shade { app.shade = v }
+        if let Some(v) = f.delay_ms { app.delay_ms = v }
         let mut s = Scene::new(app).named(&path.file_stem().unwrap().to_string_lossy());
         if let Some(c) = f.celsius { s = s.celsius(c) }
         for (k, v) in &f.set { s = s.set(k, *v) }

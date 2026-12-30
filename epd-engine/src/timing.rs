@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How long the panel takes, from its own waveform file (400_B207_HC4C01_ED103KC2C6), decoded for all 14 temperature ranges.
-use epd_hal::Wave;
+use crate::Wave;
 
 /// One panel frame, seconds.
 pub const FRAME_S: f64 = 1.0 / 85.0;

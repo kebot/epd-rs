@@ -1,0 +1,10 @@
+[package]
+name = "epd-linux"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "What the display engine needs of Linux and Android: pen and touch, the picture on the screen, the clock"
+publish = false
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"

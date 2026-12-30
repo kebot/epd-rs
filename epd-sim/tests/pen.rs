@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The pen in apps that draw their own ink, on the engine's real code. A new test starts as a copy of the first one.
-use epd_sim::{at, engine::{Kind, Pen}, panel::Why, scene::{to_panel, Tool}, App, Run, Scene, Stroke};
+use epd_sim::{at, world::Pen, panel::Why, scene::{to_panel, Tool}, App, Run, Scene, Stroke};
 
 #[test]
 fn a_grey_stroke_is_complete() {
@@ -14,19 +14,11 @@ fn a_grey_stroke_is_complete() {
         .all_pen_sent();
 }
 
-/// The test above can fail: without the redraw the C engine loses greys, wherever the app happens to swap its picture.
-#[test]
-fn without_the_redraw_greys_are_lost() {
-    let run = Scene::new(App::dark_grey()).engine(Kind::C).named("no redraw").set("pen_idle_full_ms", 0).pen(Stroke::scribble(at(300, 900), at(1500, 900))).run();
-    let g = run.summary().glass;
-    assert!(g.missing + g.off_shade > 100, "{g:?}");
-}
-
-/// The Rust engine sends such a place again at once, so that nothing is missing until the redraw either.
+/// The engine sends a place the app's swap lost again at once, so that nothing is missing until the redraw either.
 #[test]
 fn rust_needs_no_redraw_to_be_complete() {
     for tool in [Tool::Ink, Tool::Rectangle] {
-        let run = Scene::new(App { drawing_ms: 15.0, ..App::dark_grey().tool(tool) }).engine(Kind::Rust).set("pen_idle_full_ms", 0).pen(Stroke::scribble(at(300, 900), at(1500, 1300))).run();
+        let run = Scene::new(App { drawing_ms: 15.0, ..App::dark_grey().tool(tool) }).set("pen_idle_full_ms", 0).pen(Stroke::scribble(at(300, 900), at(1500, 1300))).run();
         assert!(run.updates().iter().any(|u| u.swapped), "no picture was swapped: the test tests nothing");
         run.expect().complete();
     }

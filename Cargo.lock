@@ -30,35 +30,45 @@ dependencies = [
 ]
 
 [[package]]
-name = "epd-daemon"
+name = "epd-boox"
 version = "0.1.0"
 dependencies = [
  "epd-engine",
- "epd-hal",
-]
-
-[[package]]
-name = "epd-engine"
-version = "0.1.0"
-dependencies = [
- "epd-hal",
-]
-
-[[package]]
-name = "epd-hal"
-version = "0.1.0"
-dependencies = [
+ "epd-linux",
  "libc",
  "serde",
  "serde_json",
 ]
 
 [[package]]
+name = "epd-daemon"
+version = "0.1.0"
+dependencies = [
+ "epd-boox",
+ "epd-engine",
+ "epd-linux",
+]
+
+[[package]]
+name = "epd-engine"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "epd-linux"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "epd-sim"
 version = "0.1.0"
 dependencies = [
+ "epd-boox",
  "epd-engine",
- "epd-hal",
  "png",
  "serde",
  "serde_json",
